@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>プレゼン資料＋発表者UI</title>
-<link rel="stylesheet" href="css/presenter.css?v=20261216d">
+<link rel="stylesheet" href="css/presenter.css?v=20261216e">
 </head>
 <body>
 
@@ -275,14 +275,20 @@
     <div class="modal-panel active" id="modalPanel-ai">
       <div class="obs-section">
         <h3><span>1. テーマと発表メモを入力してAI用指示文をつくる</span></h3>
+        <div class="preset-row" style="margin-bottom:10px;align-items:center;">
+          <span style="font-size:11px;font-weight:700;color:var(--ink-muted);margin-right:2px;">入力例を試す：</span>
+          <button type="button" class="preset-chip" data-ai-example="proposal">企画・業務提案</button>
+          <button type="button" class="preset-chip" data-ai-example="book">勉強会・本の紹介</button>
+          <button type="button" class="preset-chip" data-ai-example="event">イベント・活動紹介</button>
+        </div>
         <div class="form-grid">
           <div class="form-field">
             <label class="field-label" for="aiTitleInput">発表タイトル</label>
-            <input type="text" id="aiTitleInput" class="field-input" maxlength="100" placeholder="例：探究発表「地域の魅力を伝える仕組み」" />
+            <input type="text" id="aiTitleInput" class="field-input" maxlength="100" placeholder="例：新サービス企画のご提案／読書で学んだ仕事術" />
           </div>
           <div class="form-field">
             <label class="field-label" for="aiAudienceInput">聞き手・目的（任意）</label>
-            <input type="text" id="aiAudienceInput" class="field-input" maxlength="120" placeholder="例：審査員・他校生（5分で課題と工夫を伝える）" />
+            <input type="text" id="aiAudienceInput" class="field-input" maxlength="120" placeholder="例：社内メンバー・イベント参加者（5分で要点を伝えたい）" />
           </div>
         </div>
         <div class="form-grid">
@@ -303,7 +309,7 @@
         </div>
         <div class="form-field" style="margin-bottom:8px;">
           <label class="field-label" for="aiNotesInput">話したい内容・メモ（箇条書きでOK）</label>
-          <textarea id="aiNotesInput" class="field-textarea" maxlength="10000" placeholder="例：&#10;・きっかけ：身近な課題に気づいた体験&#10;・やったこと：アンケート調査と小さな試作&#10;・壁と転機：最初はうまくいかず視点を変えた&#10;・学びと今後：仕組みづくりが大切と気づいた"></textarea>
+          <textarea id="aiNotesInput" class="field-textarea" maxlength="10000" placeholder="例：&#10;・背景：今のやり方では情報共有に時間がかかっている&#10;・提案：大事な要点だけを1ページにまとめる新ルール&#10;・効果：確認作業が減り、誰でもすぐ動ける&#10;・次の一歩：来週から2週間お試しで始めてみたい"></textarea>
         </div>
         <div class="btn-group">
           <button type="button" class="btn-primary" id="btnGenAiPrompt">AIプロンプトを作成＆コピー</button>
@@ -352,7 +358,7 @@
         <div class="form-grid" style="margin-top:10px;">
           <div class="form-field">
             <label class="field-label" for="imgDeckTitleInput">発表タイトル</label>
-            <input type="text" id="imgDeckTitleInput" class="field-input" maxlength="100" placeholder="例：〇〇プロジェクト発表" />
+            <input type="text" id="imgDeckTitleInput" class="field-input" maxlength="100" placeholder="例：企画提案・勉強会スライド" />
           </div>
           <div class="form-field">
             <label class="field-label" for="imgDeckDurationInput">発表時間（秒）</label>
@@ -466,11 +472,11 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="js/project-loader.js?v=20261216c"></script>
-<script src="js/project-store.js?v=20261216c"></script>
-<script src="js/ai-deck-builder.js?v=20261216c"></script>
-<script src="js/image-deck-builder.js?v=20261216c"></script>
-<script src="js/audio-recorder.js?v=20261216c"></script>
-<script src="js/presenter.js?v=20261216c"></script>
+<script src="js/project-loader.js?v=20261216e"></script>
+<script src="js/project-store.js?v=20261216e"></script>
+<script src="js/ai-deck-builder.js?v=20261216e"></script>
+<script src="js/image-deck-builder.js?v=20261216e"></script>
+<script src="js/audio-recorder.js?v=20261216e"></script>
+<script src="js/presenter.js?v=20261216e"></script>
 </body>
 </html>

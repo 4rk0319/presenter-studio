@@ -1672,6 +1672,44 @@
       });
     });
 
+    const AI_EXAMPLES = {
+      proposal: {
+        title: "チームの情報共有をシンプルにする提案",
+        audience: "チームメンバー（5分で背景・提案・試し方を共有）",
+        durationSec: 300,
+        slideCount: 7,
+        notes: "・現状の困りごと：チャットや資料が散らばり、最新の予定がすぐ見つからない\n・提案内容：大事な決定事項だけを週1回1ページにまとめる\n・期待できる効果：確認にかかる時間を減らし、休んだ人もすぐ追いつける\n・進め方：まずは来週から2週間お試しで運用して振り返る"
+      },
+      book: {
+        title: "『読んだ内容を仕事・日常に活かすメモ術』シェア",
+        audience: "勉強会・コミュニティの参加者（初心者向け）",
+        durationSec: 300,
+        slideCount: 7,
+        notes: "・導入：本や記事を読んでも、翌週には内容を忘れてしまう悩み\n・要点1：すべてまとめようとせず「使いたい1つ」だけ抜き出す\n・要点2：見返しやすい同じ場所・同じ形式で1行だけ残す\n・実践まとめ：今日読んだ記事から1つだけ行動を決めて試してみる"
+      },
+      event: {
+        title: "週末ワークショップ・企画イベントのご案内",
+        audience: "はじめて参加する方・興味を持ってくれた友人",
+        durationSec: 180,
+        slideCount: 6,
+        notes: "・問いかけ：休日の2時間で、新しい趣味や仲間と出会ってみませんか？\n・イベント概要：初心者歓迎の体験会＋気軽な交流タイム\n・当日の流れ：自己紹介15分 → 体験ワーク60分 → 質問・歓談\n・参加方法：手ぶら参加OK、申込みフォームから1分で完了"
+      }
+    };
+    document.querySelectorAll("[data-ai-example]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const preset = AI_EXAMPLES[btn.dataset.aiExample];
+        if (!preset) return;
+        const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
+        setVal("aiTitleInput", preset.title);
+        setVal("aiAudienceInput", preset.audience);
+        setVal("aiDurationInput", String(preset.durationSec));
+        setVal("aiSlideCountInput", String(preset.slideCount));
+        setVal("aiNotesInput", preset.notes);
+        setProjectModalError("");
+        showToast("一般向けの入力例をセットしました（自由に書き換えて使えます）");
+      });
+    });
+
     const byokInp = document.getElementById("byokKeyInput");
     try {
       const savedSessionKey = sessionStorage.getItem(BYOK_SESSION_KEY);

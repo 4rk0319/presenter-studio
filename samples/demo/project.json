@@ -15,7 +15,7 @@
   "quickNote": {
     "buttonLabel": "運用メモ",
     "title": "非公開スライドの乗せ方",
-    "body": "上部の「案件を開く」から private/ 配下の project.json またはローカルフォルダを読み込むと、GitHub 公開コードと完全に分離したまま本番スライドを練習・録画できます。"
+    "body": "上部の「＋ つくる・開く」から、AIでの新規作成や手元の発表ファイル（.presenter.json / private配下）を読み込んで練習・録画できます。"
   },
   "reflectionCategories": [
     "台本・言い回し",
