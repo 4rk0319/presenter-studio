@@ -46,3 +46,4 @@
 
 ## 変更履歴
 - `[2026-12-16]` 初版仕様策定・`presenter-studio` 汎用システム実装（非公開分離運用・`BRIDGE_JS` 自動注入・意味付けモーションCSS共通化）
+- `[2026-12-16]` 一般公開・生成AI前提拡張（AIプロンプト生成＆貼付作成・Gemini BYOK直接生成・AI修正プロンプト・画像スライド取込・`.presenter.json` 保存＆ローカル履歴・`iframe` サンドボックス隔離・GitHub Pages `.nojekyll` 対応）

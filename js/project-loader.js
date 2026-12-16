@@ -229,6 +229,37 @@
     };
   }
 
+  async function inlineRemoteAssets(html, deckAbs) {
+    let out = html;
+    const linkMatches = [...out.matchAll(/<link\b[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["'][^>]*>/gi)];
+    for (const m of linkMatches) {
+      const href = m[1];
+      if (/^(https?:|data:|blob:)/i.test(href)) continue;
+      try {
+        const assetUrl = new URL(href, deckAbs);
+        const r = await fetch(assetUrl.href, { cache: "no-store" });
+        if (r.ok) {
+          const cssText = await r.text();
+          out = out.replace(m[0], `<style>\n${cssText}\n</style>`);
+        }
+      } catch (e) {}
+    }
+    const scriptMatches = [...out.matchAll(/<script\b[^>]*src=["']([^"']+)["'][^>]*><\/script>/gi)];
+    for (const m of scriptMatches) {
+      const src = m[1];
+      if (/^(https?:|data:|blob:)/i.test(src)) continue;
+      try {
+        const assetUrl = new URL(src, deckAbs);
+        const r = await fetch(assetUrl.href, { cache: "no-store" });
+        if (r.ok) {
+          const jsText = await r.text();
+          out = out.replace(m[0], `<script>\n${jsText}\n<\/script>`);
+        }
+      } catch (e) {}
+    }
+    return out;
+  }
+
   async function loadFromUrl(projectJsonUrl) {
     const manifestAbs = new URL(projectJsonUrl, window.location.href);
     const res = await fetch(manifestAbs.href, { cache: "no-store" });
@@ -254,8 +285,9 @@
           throw new Error(`スライドHTML (${dk.htmlPath}) を読み込めませんでした (HTTP ${deckRes.status})。`);
         }
         const rawHtml = await deckRes.text();
+        const inlinedHtml = await inlineRemoteAssets(rawHtml, deckAbs);
         const baseDir = new URL("./", deckAbs).href;
-        deckHtmlMap[dk.id] = injectBridgeIntoDeckHtml(rawHtml, baseDir);
+        deckHtmlMap[dk.id] = injectBridgeIntoDeckHtml(inlinedHtml, baseDir);
       })
     );
 
@@ -308,6 +340,53 @@
       throw new Error("選択されたファイル合計サイズが上限 (50MB) を超えています。");
     }
 
+    // Single .html standalone slide file
+    if (files.length === 1 && /\.html?$/i.test(files[0].name)) {
+      const rawHtml = await files[0].text();
+      const doc = new DOMParser().parseFromString(rawHtml, "text/html");
+      const docTitle = (doc.querySelector("title") && doc.querySelector("title").textContent.trim()) || files[0].name.replace(/\.html?$/i, "");
+      const slideEls = Array.from(doc.querySelectorAll(".slide"));
+      if (slideEls.length === 0) {
+        throw new Error("選択したHTML内に `.slide` 要素が見つかりませんでした。");
+      }
+      const sliceSec = 30;
+      const slides = slideEls.map((el, idx) => {
+        const titleEl = el.querySelector(".title, .ma-main, h1, h2");
+        const stitle = titleEl ? titleEl.textContent.replace(/\s+/g, " ").trim() : ("スライド " + (idx + 1));
+        const delays = new Set();
+        el.querySelectorAll(".anim, .fade-in, .seg, .bar-fill, .draw, .strike").forEach(a => {
+          delays.add(parseInt(a.getAttribute("data-delay") || "0", 10));
+        });
+        const stepCount = Math.max(1, delays.size);
+        const beats = Array.from({ length: stepCount }, (_, bi) => ({
+          label: stepCount === 1 ? stitle.slice(0, 24) : ("ステップ " + (bi + 1)),
+          cue: "スライド連動",
+          text: bi === 0 ? stitle : ""
+        }));
+        return {
+          id: idx + 1,
+          isMa: el.classList.contains("slide-ma"),
+          block: "スライド " + String(idx + 1).padStart(2, "0"),
+          title: stitle,
+          startSec: idx * sliceSec,
+          endSec: (idx + 1) * sliceSec,
+          beats
+        };
+      });
+      const deckHtml = injectBridgeIntoDeckHtml(rawHtml, null);
+      const manifest = validateManifest({
+        schemaVersion: "1.0",
+        projectId: sanitizeNamespace(docTitle),
+        title: docTitle + "｜発表者UI",
+        obsWindowTitle: "[OBS出力] " + docTitle,
+        targetDurationSec: slides.length * sliceSec,
+        decks: [{ id: "main", label: "標準版", inlineHtml: deckHtml }],
+        slides,
+        qa: null
+      });
+      return { manifest, deckHtmlMap: { main: deckHtml }, sourceLabel: files[0].name };
+    }
+
     // Single .json bundle file
     if (files.length === 1 && files[0].name.toLowerCase().endsWith(".json")) {
       const text = await files[0].text();
@@ -316,7 +395,7 @@
       const deckHtmlMap = {};
       for (const dk of manifest.decks) {
         if (!dk.inlineHtml) {
-          throw new Error(`単一JSON読込時はデッキ "${dk.label}" に inlineHtml が必要です（フォルダ読込、またはバンドル書き出しJSONをご利用ください）。`);
+          throw new Error(`このJSONファイルにはスライドHTMLが同梱されていません。フォルダ一括選択、または「この発表を保存」で書き出したファイルをご利用ください。`);
         }
         deckHtmlMap[dk.id] = injectBridgeIntoDeckHtml(dk.inlineHtml, null);
       }
@@ -365,9 +444,10 @@
     return { manifest, deckHtmlMap, sourceLabel: jsonPrefix ? jsonPrefix.replace(/\/$/, "") : "ローカルフォルダ" };
   }
 
-  function buildPortableBundle(manifest, deckHtmlMap) {
+  function buildPortableBundle(manifest, deckHtmlMap, currentSlides) {
     const bundle = {
       ...manifest,
+      slides: Array.isArray(currentSlides) ? currentSlides : manifest.slides,
       decks: manifest.decks.map(dk => ({
         id: dk.id,
         label: dk.label,

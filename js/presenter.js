@@ -348,7 +348,10 @@
     syncTopbarHeight();
   }
 
-  function applyLoadedProject(loaded) {
+  let imageItems = [];
+  const BYOK_SESSION_KEY = "presenter_studio_gemini_byok_v1";
+
+  function applyLoadedProject(loaded, opts = {}) {
     manifest = loaded.manifest;
     defaultSlides = JSON.parse(JSON.stringify(manifest.slides));
     slides = JSON.parse(JSON.stringify(manifest.slides));
@@ -379,6 +382,14 @@
     if (state.tab === "full") renderFullScript();
     if (state.tab === "qa") renderQA();
     if (state.tab === "reflect") renderReflectionsView();
+
+    if (opts.persistRecent && window.PresenterProjectStore) {
+      window.PresenterProjectStore.saveRecentProject({
+        manifest: { ...manifest, slides },
+        deckHtmlMap,
+        sourceLabel: state.sourceLabel
+      }).then(renderRecentProjectsList);
+    }
   }
 
   function mountDecks() {
@@ -443,15 +454,24 @@
 
   function writeObsWindowContent() {
     if (!obsWin || obsWin.closed || !manifest) return;
-    const fsSnippet = "<script>window.addEventListener('dblclick',function(){try{if(!document.fullscreenElement){document.documentElement.requestFullscreen();}else{document.exitFullscreen();}}catch(e){}});window.addEventListener('keydown',function(e){if(e.key==='f'||e.key==='F'){try{if(!document.fullscreenElement){document.documentElement.requestFullscreen();}else{document.exitFullscreen();}}catch(err){}}});<\/script>";
     const safeTitle = escapeHtml(manifest.obsWindowTitle);
-    const deckHtml = (deckHtmlMap[state.deck] || "")
-      .replace(/<title>.*?<\/title>/, "<title>" + safeTitle + "</title>")
-      .replace("</body>", fsSnippet + "</body>");
+    const deckHtml = deckHtmlMap[state.deck] || "";
+    const wrapperHtml =
+      "<!DOCTYPE html><html lang=\"ja\"><head><meta charset=\"utf-8\"><title>" + safeTitle + "</title>" +
+      "<style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;overflow:hidden;background:#111111;}</style></head>" +
+      "<body><iframe id=\"obsSlideFrame\" sandbox=\"allow-scripts\" title=\"OBS出力スライド\"></iframe>" +
+      "<script>" +
+      "const fr=document.getElementById('obsSlideFrame');" +
+      "window.addEventListener('message',function(e){if(fr&&fr.contentWindow&&e.data&&typeof e.data==='object'){fr.contentWindow.postMessage(e.data,'*');}});" +
+      "window.addEventListener('dblclick',function(){try{if(!document.fullscreenElement){document.documentElement.requestFullscreen();}else{document.exitFullscreen();}}catch(e){}});" +
+      "window.addEventListener('keydown',function(e){if(e.key==='f'||e.key==='F'){try{if(!document.fullscreenElement){document.documentElement.requestFullscreen();}else{document.exitFullscreen();}}catch(err){}}});" +
+      "<\/script></body></html>";
     try {
       obsWin.document.open();
-      obsWin.document.write(deckHtml);
+      obsWin.document.write(wrapperHtml);
       obsWin.document.close();
+      const fr = obsWin.document.getElementById("obsSlideFrame");
+      if (fr) fr.srcdoc = deckHtml;
       setTimeout(() => syncFrames("sync"), 160);
       setTimeout(() => syncFrames("sync"), 450);
     } catch (e) {}
@@ -992,7 +1012,7 @@
     wrap.innerHTML = "";
     const items = (manifest && manifest.qa && manifest.qa.items) ? manifest.qa.items : [];
     if (items.length === 0) {
-      wrap.innerHTML = '<div class="card qa-card" style="text-align:center;color:var(--ink-sub);">登録された Q&amp;A はありません（project.json の qa.items に追加できます）。</div>';
+      wrap.innerHTML = '<div class="card qa-card" style="text-align:center;color:var(--ink-sub);">登録された Q&amp;A はありません（AI作成またはファイル読込時に追加できます）。</div>';
       return;
     }
     const q = state.qaQuery.trim().toLowerCase();
@@ -1228,13 +1248,141 @@
     }
   }
 
-  function fallbackCopy(text) {
+  function copyTextToClipboard(text, successMsg) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => showToast(successMsg)).catch(() => fallbackCopy(text, successMsg));
+    } else {
+      fallbackCopy(text, successMsg);
+    }
+  }
+
+  function fallbackCopy(text, successMsg = "コピーしました") {
     const ta = document.createElement("textarea");
     ta.value = text;
     document.body.appendChild(ta);
     ta.select();
-    try { document.execCommand("copy"); showToast("台本全文をコピーしました"); } catch (e) {}
+    try { document.execCommand("copy"); showToast(successMsg); } catch (e) {}
     document.body.removeChild(ta);
+  }
+
+  function copyAiRevisionPrompt() {
+    if (!manifest || !window.PresenterAiBuilder) return;
+    const promptText = window.PresenterAiBuilder.buildAiRevisionPrompt({
+      title: manifest.title,
+      slides,
+      reflections
+    });
+    copyTextToClipboard(promptText, "AI修正用プロンプトをコピーしました");
+  }
+
+  function saveCurrentPresenterFile() {
+    if (!manifest || !window.PresenterProjectLoader || !window.PresenterAudio) return;
+    const jsonText = window.PresenterProjectLoader.buildPortableBundle(manifest, deckHtmlMap, slides);
+    const blob = new Blob([jsonText], { type: "application/json" });
+    const fname = manifest.exportPrefix + ".presenter.json";
+    window.PresenterAudio.triggerBlobDownload(blob, fname);
+    if (window.PresenterProjectStore) {
+      window.PresenterProjectStore.saveRecentProject({
+        manifest: { ...manifest, slides },
+        deckHtmlMap,
+        sourceLabel: state.sourceLabel || "ファイル保存"
+      }).then(renderRecentProjectsList);
+    }
+    showToast(fname + " を保存しました");
+  }
+
+  function switchModalTab(tabName) {
+    document.querySelectorAll("[data-modal-tab]").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.modalTab === tabName);
+    });
+    document.querySelectorAll(".modal-panel").forEach(p => {
+      p.classList.toggle("active", p.id === "modalPanel-" + tabName);
+    });
+    setProjectModalError("");
+  }
+
+  async function renderRecentProjectsList() {
+    const wrap = document.getElementById("recentProjectsList");
+    if (!wrap || !window.PresenterProjectStore) return;
+    const list = await window.PresenterProjectStore.listRecentProjects();
+    wrap.innerHTML = "";
+    if (list.length === 0) {
+      wrap.innerHTML = '<p style="font-size:12px;color:var(--ink-muted);">まだ履歴はありません（AI・画像から作成したりファイル保存するとここに表示されます）。</p>';
+      return;
+    }
+    list.forEach(rec => {
+      const row = document.createElement("div");
+      row.className = "recent-row";
+      const d = new Date(rec.updatedAt || Date.now());
+      const dateStr = (d.getMonth() + 1) + "/" + d.getDate() + " " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+      row.innerHTML =
+        '<div style="min-width:0;flex:1;">' +
+          '<div class="recent-title">' + escapeHtml(rec.title) + '</div>' +
+          '<div class="recent-meta">' + escapeHtml(rec.slideCount + "スライド・目標 " + fmtShort(rec.targetDurationSec) + "・" + dateStr) + '</div>' +
+        '</div>' +
+        '<div class="btn-group">' +
+          '<button type="button" class="btn-secondary" data-recent-open="' + escapeHtml(rec.id) + '">開く</button>' +
+          '<button type="button" class="ref-btn-sm" data-recent-del="' + escapeHtml(rec.id) + '">削除</button>' +
+        '</div>';
+      row.querySelector("[data-recent-open]").addEventListener("click", () => {
+        applyLoadedProject({
+          manifest: window.PresenterProjectLoader.validateManifest(rec.manifest),
+          deckHtmlMap: rec.deckHtmlMap,
+          sourceLabel: rec.sourceLabel || "最近の履歴"
+        });
+        closeActiveModal();
+        showToast("履歴から読み込みました：" + rec.title);
+      });
+      row.querySelector("[data-recent-del]").addEventListener("click", async () => {
+        await window.PresenterProjectStore.deleteRecentProject(rec.id);
+        renderRecentProjectsList();
+      });
+      wrap.appendChild(row);
+    });
+  }
+
+  function renderImageDeckList() {
+    const wrap = document.getElementById("imgDeckList");
+    const btnCreate = document.getElementById("btnCreateFromImages");
+    const btnClear = document.getElementById("btnClearImages");
+    if (!wrap) return;
+    wrap.innerHTML = "";
+    if (btnCreate) btnCreate.disabled = imageItems.length === 0;
+    if (btnClear) btnClear.style.display = imageItems.length > 0 ? "inline-flex" : "none";
+
+    imageItems.forEach((item, idx) => {
+      const row = document.createElement("div");
+      row.className = "img-deck-row";
+      row.innerHTML =
+        '<img class="img-thumb" src="' + item.dataUrl + '" alt="">' +
+        '<div style="display:flex;flex-direction:column;gap:5px;min-width:0;">' +
+          '<input type="text" class="field-input" data-img-title="' + idx + '" value="' + escapeHtml(item.title) + '" placeholder="スライド見出し" />' +
+          '<input type="text" class="field-input" data-img-script="' + idx + '" value="' + escapeHtml(item.scriptText) + '" placeholder="話す台本（後からでも編集できます）" />' +
+        '</div>' +
+        '<div class="btn-group" style="flex-direction:column;">' +
+          '<button type="button" class="ref-btn-sm" data-img-up="' + idx + '"' + (idx === 0 ? ' disabled' : '') + '>↑</button>' +
+          '<button type="button" class="ref-btn-sm" data-img-down="' + idx + '"' + (idx === imageItems.length - 1 ? ' disabled' : '') + '>↓</button>' +
+          '<button type="button" class="ref-btn-sm" data-img-del="' + idx + '">×</button>' +
+        '</div>';
+
+      row.querySelector("[data-img-title]").addEventListener("input", (e) => { item.title = e.target.value; });
+      row.querySelector("[data-img-script]").addEventListener("input", (e) => { item.scriptText = e.target.value; });
+      row.querySelector("[data-img-up]").addEventListener("click", () => {
+        if (idx === 0) return;
+        const tmp = imageItems[idx - 1]; imageItems[idx - 1] = imageItems[idx]; imageItems[idx] = tmp;
+        renderImageDeckList();
+      });
+      row.querySelector("[data-img-down]").addEventListener("click", () => {
+        if (idx >= imageItems.length - 1) return;
+        const tmp = imageItems[idx + 1]; imageItems[idx + 1] = imageItems[idx]; imageItems[idx] = tmp;
+        renderImageDeckList();
+      });
+      row.querySelector("[data-img-del]").addEventListener("click", () => {
+        imageItems.splice(idx, 1);
+        renderImageDeckList();
+      });
+      wrap.appendChild(row);
+    });
   }
 
   // 5-Point Accessible Modal Helpers
@@ -1262,7 +1410,7 @@
 
   function handleModalFocusTrap(e) {
     if (!activeModal || e.key !== "Tab") return;
-    const focusables = Array.from(activeModal.querySelectorAll("button:not(:disabled), input:not(:disabled), [href], [tabindex]:not([tabindex='-1'])"));
+    const focusables = Array.from(activeModal.querySelectorAll("button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [href], [tabindex]:not([tabindex='-1'])"));
     if (focusables.length === 0) return;
     const first = focusables[0];
     const last = focusables[focusables.length - 1];
@@ -1309,9 +1457,9 @@
     setProjectModalError("");
     try {
       const loaded = await window.PresenterProjectLoader.loadFromFileList(fileList);
-      applyLoadedProject(loaded);
+      applyLoadedProject(loaded, { persistRecent: true });
       closeActiveModal();
-      showToast("ローカル案件を読み込みました：" + loaded.manifest.title);
+      showToast("発表を読み込みました：" + loaded.manifest.title);
     } catch (err) {
       setProjectModalError(err && err.message ? err.message : "ファイル読込中にエラーが発生しました。");
     }
@@ -1450,8 +1598,10 @@
       addReflection("要確認（言い回し・間・配置をチェック）", "要確認フラグ");
     });
     document.getElementById("btnDockCopy").addEventListener("click", copyReflectionsPrompt);
+    document.getElementById("btnDockAiRevision").addEventListener("click", copyAiRevisionPrompt);
     document.getElementById("btnOpenReflectTab").addEventListener("click", () => switchTab("reflect"));
     document.getElementById("btnCopyReflections").addEventListener("click", copyReflectionsPrompt);
+    document.getElementById("btnCopyAiRevision").addEventListener("click", copyAiRevisionPrompt);
     document.getElementById("btnClearResolved").addEventListener("click", () => {
       const before = reflections.length;
       reflections = reflections.filter(r => !r.resolved);
@@ -1500,14 +1650,162 @@
       setObsClean(true);
     });
 
-    // Project Switcher Modal bindings
+    // Project Create / Open Modal bindings
     const projectModal = document.getElementById("projectModal");
     document.getElementById("btnProjectOpen").addEventListener("click", (e) => {
       setProjectModalError("");
+      renderRecentProjectsList();
       openModal(projectModal, e.currentTarget);
     });
+    document.getElementById("btnSaveProject").addEventListener("click", saveCurrentPresenterFile);
+    document.getElementById("btnModalSaveFile").addEventListener("click", saveCurrentPresenterFile);
     document.getElementById("btnProjectClose").addEventListener("click", closeActiveModal);
     projectModal.addEventListener("click", (e) => { if (e.target === projectModal) closeActiveModal(); });
+
+    document.querySelectorAll("[data-modal-tab]").forEach(btn => {
+      btn.addEventListener("click", () => switchModalTab(btn.dataset.modalTab));
+    });
+    document.querySelectorAll("[data-ai-sec]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const inp = document.getElementById("aiDurationInput");
+        if (inp) inp.value = btn.dataset.aiSec;
+      });
+    });
+
+    const byokInp = document.getElementById("byokKeyInput");
+    try {
+      const savedSessionKey = sessionStorage.getItem(BYOK_SESSION_KEY);
+      if (savedSessionKey && byokInp) byokInp.value = savedSessionKey;
+    } catch (e) {}
+    if (byokInp) {
+      byokInp.addEventListener("input", () => {
+        try {
+          if (byokInp.value.trim()) sessionStorage.setItem(BYOK_SESSION_KEY, byokInp.value.trim());
+          else sessionStorage.removeItem(BYOK_SESSION_KEY);
+        } catch (e) {}
+      });
+    }
+
+    function readAiFormInputs() {
+      const title = document.getElementById("aiTitleInput").value.trim();
+      const audience = document.getElementById("aiAudienceInput").value.trim();
+      const targetDurationSec = Math.max(60, Math.min(3600, parseInt(document.getElementById("aiDurationInput").value || "300", 10)));
+      const slideCount = Math.max(3, Math.min(20, parseInt(document.getElementById("aiSlideCountInput").value || "8", 10)));
+      const notes = document.getElementById("aiNotesInput").value.trim();
+      if (!title && !notes) {
+        throw new Error("発表タイトルまたは話したい内容・メモを入力してください。");
+      }
+      return { title: title || "新しいプレゼン", targetDurationSec, audience, slideCount, notes };
+    }
+
+    document.getElementById("btnGenAiPrompt").addEventListener("click", () => {
+      setProjectModalError("");
+      try {
+        const form = readAiFormInputs();
+        const prompt = window.PresenterAiBuilder.buildAiPrompt(form);
+        const outEl = document.getElementById("aiPromptOut");
+        const wrap = document.getElementById("aiPromptPreviewWrap");
+        if (outEl) outEl.value = prompt;
+        if (wrap) wrap.style.display = "block";
+        copyTextToClipboard(prompt, "AI用プロンプトをコピーしました（AIに貼り付けてください）");
+      } catch (err) {
+        setProjectModalError(err && err.message ? err.message : "プロンプト作成に失敗しました。");
+      }
+    });
+
+    document.getElementById("btnImportAiJson").addEventListener("click", () => {
+      setProjectModalError("");
+      try {
+        const rawText = document.getElementById("aiJsonInput").value;
+        const aiData = window.PresenterAiBuilder.parseAiJson(rawText);
+        const loaded = window.PresenterAiBuilder.buildLoadedProjectFromAiData(aiData, "AI作成（JSON貼付）");
+        applyLoadedProject(loaded, { persistRecent: true });
+        closeActiveModal();
+        showToast("AI出力から発表を作成しました：" + loaded.manifest.title);
+      } catch (err) {
+        setProjectModalError(err && err.message ? err.message : "AI出力の読み取りに失敗しました。");
+      }
+    });
+
+    document.getElementById("btnGeminiDirectGenerate").addEventListener("click", async () => {
+      setProjectModalError("");
+      const btn = document.getElementById("btnGeminiDirectGenerate");
+      const origTxt = btn.textContent;
+      try {
+        const form = readAiFormInputs();
+        const apiKey = document.getElementById("byokKeyInput").value.trim();
+        const model = document.getElementById("byokModelSelect").value;
+        const promptText = window.PresenterAiBuilder.buildAiPrompt(form);
+        btn.disabled = true;
+        btn.textContent = "生成中…（10〜20秒ほどお待ちください）";
+        const aiData = await window.PresenterAiBuilder.generateWithGeminiByok({ apiKey, model, promptText });
+        const loaded = window.PresenterAiBuilder.buildLoadedProjectFromAiData(aiData, "Gemini直接生成");
+        applyLoadedProject(loaded, { persistRecent: true });
+        closeActiveModal();
+        showToast("Geminiで発表を作成しました：" + loaded.manifest.title);
+      } catch (err) {
+        setProjectModalError(err && err.message ? err.message : "Gemini API生成に失敗しました。");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origTxt;
+      }
+    });
+
+    // Image Slides Builder bindings
+    async function addImageFiles(fileList) {
+      setProjectModalError("");
+      try {
+        const curBytes = imageItems.reduce((a, x) => a + (x.size || 0), 0);
+        const added = await window.PresenterImageBuilder.filesToImageItems(fileList, imageItems.length, curBytes);
+        imageItems = imageItems.concat(added);
+        const titleInp = document.getElementById("imgDeckTitleInput");
+        if (titleInp && !titleInp.value.trim() && imageItems.length > 0) {
+          titleInp.value = imageItems[0].title;
+        }
+        renderImageDeckList();
+      } catch (err) {
+        setProjectModalError(err && err.message ? err.message : "画像の追加に失敗しました。");
+      }
+    }
+
+    document.getElementById("btnPickImages").addEventListener("click", () => {
+      document.getElementById("imgFilesInput").click();
+    });
+    document.getElementById("imgFilesInput").addEventListener("change", (e) => {
+      if (e.target.files && e.target.files.length > 0) addImageFiles(e.target.files);
+      e.target.value = "";
+    });
+    const imgDropZone = document.getElementById("imgDropZone");
+    imgDropZone.addEventListener("dragover", (e) => { e.preventDefault(); imgDropZone.classList.add("drag-over"); });
+    imgDropZone.addEventListener("dragleave", () => imgDropZone.classList.remove("drag-over"));
+    imgDropZone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      imgDropZone.classList.remove("drag-over");
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        addImageFiles(e.dataTransfer.files);
+      }
+    });
+    document.getElementById("btnClearImages").addEventListener("click", () => {
+      imageItems = [];
+      renderImageDeckList();
+    });
+    document.getElementById("btnCreateFromImages").addEventListener("click", () => {
+      setProjectModalError("");
+      try {
+        const title = document.getElementById("imgDeckTitleInput").value.trim();
+        const targetDurationSec = parseInt(document.getElementById("imgDeckDurationInput").value || "300", 10);
+        const loaded = window.PresenterImageBuilder.buildLoadedProjectFromImages({
+          title,
+          targetDurationSec,
+          items: imageItems
+        });
+        applyLoadedProject(loaded, { persistRecent: true });
+        closeActiveModal();
+        showToast("画像から発表を作成しました：" + loaded.manifest.title);
+      } catch (err) {
+        setProjectModalError(err && err.message ? err.message : "画像スライド作成に失敗しました。");
+      }
+    });
 
     document.getElementById("btnPickFolder").addEventListener("click", () => {
       document.getElementById("projectFolderInput").click();
@@ -1540,20 +1838,13 @@
       e.preventDefault();
       const val = document.getElementById("projectUrlInput").value.trim();
       if (!val) {
-        setProjectModalError("project.json の相対パスまたはURLを入力してください。");
+        setProjectModalError("ファイルのパスまたはURLを入力してください。");
         return;
       }
       tryLoadUrlAndActivate(val, true);
     });
     document.getElementById("btnLoadDemoSample").addEventListener("click", () => {
       tryLoadUrlAndActivate(DEFAULT_MANIFEST_URL, true);
-    });
-    document.getElementById("btnExportBundle").addEventListener("click", () => {
-      if (!manifest) return;
-      const jsonText = window.PresenterProjectLoader.buildPortableBundle(manifest, deckHtmlMap);
-      const blob = new Blob([jsonText], { type: "application/json" });
-      window.PresenterAudio.triggerBlobDownload(blob, manifest.exportPrefix + ".bundle.json");
-      showToast(manifest.exportPrefix + ".bundle.json を書き出しました");
     });
 
     // Global Keyboard shortcuts
@@ -1567,7 +1858,7 @@
         return;
       }
       const tag = (e.target && e.target.tagName) || "";
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
       if (e.key === "ArrowRight" || e.key === " ") {
         if (state.tab === "studio" || state.tab === "project") { e.preventDefault(); stepNext(); }
@@ -1681,12 +1972,14 @@
     } catch (err) {
       // Fallback gracefully if ?project= failed (e.g., opened via file:// or missing file)
       if (requestedProject !== DEFAULT_MANIFEST_URL) {
-        showToast("指定案件の読込に失敗したため「案件を開く」から読み込んでください");
+        showToast("指定した発表を読み込めませんでした。「つくる・開く」から読み込めます");
       }
-      openModal(document.getElementById("projectModal"));
+      const modal = document.getElementById("projectModal");
+      switchModalTab("files");
+      openModal(modal);
       setProjectModalError(
         (err && err.message ? err.message + " " : "") +
-        "ローカルファイル直開き（file://）の場合は「フォルダを選択」または「バンドルJSONを選択」から非公開案件を読み込めます。"
+        "ファイル直開き（file://）の場合は「ファイル・履歴から開く」から発表ファイルを選択してください。"
       );
     }
   }

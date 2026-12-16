@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>プレゼン資料＋発表者UI</title>
-<link rel="stylesheet" href="css/presenter.css?v=20261216b">
+<link rel="stylesheet" href="css/presenter.css?v=20261216c">
 </head>
 <body>
 
@@ -23,7 +23,8 @@
   </div>
 
   <div class="tools">
-    <button class="tool-btn" id="btnProjectOpen" type="button" title="非公開スライド・別案件を読み込む">案件を開く</button>
+    <button class="tool-btn active" id="btnProjectOpen" type="button" title="AIや画像から新しい発表をつくる／ファイルを開く">つくる・開く</button>
+    <button class="tool-btn" id="btnSaveProject" type="button" title="編集した台本とスライドを1つのファイルに保存">この発表を保存</button>
     <div class="seg-group" id="deckSwitchGroup" aria-label="資料バージョン切替" style="display:none;"></div>
     <button class="tool-btn" id="btnFontDown" type="button" title="台本文字を小さく">A-</button>
     <button class="tool-btn" id="btnFontUp" type="button" title="台本文字を大きく">A+</button>
@@ -52,7 +53,7 @@
         </div>
 
         <div class="slide-frame-wrap">
-          <iframe id="studioFrame" class="slide-frame" title="プレゼンテーションスライド"></iframe>
+          <iframe id="studioFrame" class="slide-frame" sandbox="allow-scripts" title="プレゼンテーションスライド"></iframe>
         </div>
 
         <div class="transport-bar">
@@ -153,9 +154,10 @@
         <div class="reflect-dock" id="reflectDock">
           <div class="reflect-dock-top">
             <span class="reflect-target" id="refTargetLabel">リフレクション対象：SLIDE 01・Step 1</span>
-            <div style="display:flex;gap:5px;align-items:center;">
+            <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
               <button class="ref-btn-sm flag" id="btnQuickFlag" type="button" title="今のスライド・ステップを要確認として即記録 (B)">⚑ 要確認 (B)</button>
-              <button class="ref-btn-sm" id="btnDockCopy" type="button" title="未解決メモを修正指示形式でコピー">メモコピー</button>
+              <button class="ref-btn-sm" id="btnDockCopy" type="button" title="未解決メモをコピー">メモコピー</button>
+              <button class="ref-btn-sm" id="btnDockAiRevision" type="button" title="現在の台本と修正メモをまとめてAI修正依頼プロンプトを作成">AI修正指示</button>
               <button class="ref-btn-sm" id="btnOpenReflectTab" type="button">一覧</button>
             </div>
           </div>
@@ -174,7 +176,7 @@
 <main id="view-project" class="view">
   <div class="project-wrap">
     <div class="project-stage">
-      <iframe id="projectFrame" class="slide-frame" title="投影用スライド"></iframe>
+      <iframe id="projectFrame" class="slide-frame" sandbox="allow-scripts" title="投影用スライド"></iframe>
     </div>
   </div>
   <div class="project-float">
@@ -226,7 +228,8 @@
         <p id="refSummaryText" style="font-size:12.5px;color:var(--ink-sub);margin-top:2px;">未解決 0件 / 解決済み 0件（クリックで該当スライド・ステップへ移動）</p>
       </div>
       <div style="display:flex;gap:7px;flex-wrap:wrap;">
-        <button type="button" id="btnCopyReflections" class="ref-btn-sm primary">未解決メモを修正指示としてコピー</button>
+        <button type="button" id="btnCopyReflections" class="ref-btn-sm primary">未解決メモをコピー</button>
+        <button type="button" id="btnCopyAiRevision" class="ref-btn-sm">AI修正用プロンプトをコピー</button>
         <button type="button" id="btnClearResolved" class="ref-btn-sm">解決済みを削除</button>
       </div>
     </div>
@@ -254,46 +257,167 @@
   </div>
 </main>
 
-<!-- PROJECT LOADER MODAL -->
+<!-- CREATE / OPEN PRESENTATION MODAL -->
 <div class="modal-backdrop" id="projectModal" role="dialog" aria-modal="true" aria-labelledby="projectModalTitle">
-  <div class="modal-box">
+  <div class="modal-box wide">
     <div class="modal-head">
-      <div class="modal-title" id="projectModalTitle">非公開スライド・案件を読み込む</div>
+      <div class="modal-title" id="projectModalTitle">発表をつくる・開く</div>
       <button class="tool-btn" id="btnProjectClose" type="button">閉じる</button>
     </div>
 
-    <div class="obs-section">
-      <h3><span>現在の案件</span></h3>
-      <p id="currentProjectSourceLabel">未読込</p>
-      <div class="btn-group" style="margin-top:8px;">
-        <button class="btn-secondary" id="btnLoadDemoSample" type="button">汎用サンプルを読込</button>
-        <button class="btn-secondary" id="btnExportBundle" type="button" title="現在の設定とスライドHTMLを単一JSONにまとめる">ポータブルJSON書き出し</button>
+    <div class="modal-tabs" role="tablist" aria-label="作成・読込方法">
+      <button type="button" class="modal-tab-btn active" data-modal-tab="ai">AIでつくる</button>
+      <button type="button" class="modal-tab-btn" data-modal-tab="images">画像からつくる</button>
+      <button type="button" class="modal-tab-btn" data-modal-tab="files">ファイル・履歴から開く</button>
+    </div>
+
+    <!-- MODAL TAB 1: AI GENERATOR -->
+    <div class="modal-panel active" id="modalPanel-ai">
+      <div class="obs-section">
+        <h3><span>1. テーマと発表メモを入力してAI用指示文をつくる</span></h3>
+        <div class="form-grid">
+          <div class="form-field">
+            <label class="field-label" for="aiTitleInput">発表タイトル</label>
+            <input type="text" id="aiTitleInput" class="field-input" maxlength="100" placeholder="例：探究発表「地域の魅力を伝える仕組み」" />
+          </div>
+          <div class="form-field">
+            <label class="field-label" for="aiAudienceInput">聞き手・目的（任意）</label>
+            <input type="text" id="aiAudienceInput" class="field-input" maxlength="120" placeholder="例：審査員・他校生（5分で課題と工夫を伝える）" />
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="form-field">
+            <label class="field-label" for="aiDurationInput">発表時間（秒）</label>
+            <input type="number" id="aiDurationInput" class="field-input" min="60" max="3600" value="300" />
+            <div class="preset-row">
+              <button type="button" class="preset-chip" data-ai-sec="180">3分</button>
+              <button type="button" class="preset-chip" data-ai-sec="300">5分</button>
+              <button type="button" class="preset-chip" data-ai-sec="420">7分</button>
+              <button type="button" class="preset-chip" data-ai-sec="600">10分</button>
+            </div>
+          </div>
+          <div class="form-field">
+            <label class="field-label" for="aiSlideCountInput">スライド枚数目安（3〜20枚）</label>
+            <input type="number" id="aiSlideCountInput" class="field-input" min="3" max="20" value="8" />
+          </div>
+        </div>
+        <div class="form-field" style="margin-bottom:8px;">
+          <label class="field-label" for="aiNotesInput">話したい内容・メモ（箇条書きでOK）</label>
+          <textarea id="aiNotesInput" class="field-textarea" maxlength="10000" placeholder="例：&#10;・きっかけ：身近な課題に気づいた体験&#10;・やったこと：アンケート調査と小さな試作&#10;・壁と転機：最初はうまくいかず視点を変えた&#10;・学びと今後：仕組みづくりが大切と気づいた"></textarea>
+        </div>
+        <div class="btn-group">
+          <button type="button" class="btn-primary" id="btnGenAiPrompt">AIプロンプトを作成＆コピー</button>
+        </div>
+        <div id="aiPromptPreviewWrap" style="display:none;margin-top:8px;">
+          <label class="field-label" for="aiPromptOut">生成された指示文（そのまま Gemini / ChatGPT / Claude に貼り付けてください）</label>
+          <textarea id="aiPromptOut" class="field-textarea" readonly style="min-height:76px;font-size:12px;"></textarea>
+        </div>
+      </div>
+
+      <div class="obs-section">
+        <h3><span>2. AIが出力した結果をここに貼り付けて発表をスタート</span></h3>
+        <div class="form-field" style="margin-bottom:8px;">
+          <textarea id="aiJsonInput" class="field-textarea" placeholder="AIが返した {...} の出力結果をそのまま貼り付けてください"></textarea>
+        </div>
+        <div class="btn-group">
+          <button type="button" class="btn-primary" id="btnImportAiJson">この内容で発表をつくる</button>
+        </div>
+      </div>
+
+      <details class="details-box" id="byokDetails">
+        <summary>Gemini APIキーをお持ちの方はこちら（コピペ不要で1クリック生成）</summary>
+        <p style="font-size:12px;color:var(--ink-sub);margin-bottom:8px;">入力したAPIキーはブラウザの一時領域（タブを閉じると消去）のみに保持し、保存ファイルや外部サーバーへは送信されません。</p>
+        <div class="form-grid">
+          <div class="form-field">
+            <label class="field-label" for="byokKeyInput">Gemini APIキー</label>
+            <input type="password" id="byokKeyInput" class="field-input" autocomplete="off" placeholder="Gemini APIキーを入力" />
+          </div>
+          <div class="form-field">
+            <label class="field-label" for="byokModelSelect">モデル</label>
+            <select id="byokModelSelect" class="field-select">
+              <option value="gemini-4-carbon">gemini-4-carbon（標準・高精度）</option>
+              <option value="gemini-3.8-flash">gemini-3.8-flash（高速・軽量）</option>
+            </select>
+          </div>
+        </div>
+        <button type="button" class="btn-secondary" id="btnGeminiDirectGenerate">Geminiで自動生成してすぐ開始</button>
+      </details>
+    </div>
+
+    <!-- MODAL TAB 2: IMAGE SLIDES BUILDER -->
+    <div class="modal-panel" id="modalPanel-images">
+      <div class="obs-section" style="margin-bottom:0;">
+        <h3><span>PowerPoint・Canva等の書き出し画像から発表をつくる</span></h3>
+        <p>スライド画像（PNG / JPG / WebP / SVG、最大50枚）を選ぶと、16:9スライドとタイムキーパー付きの発表画面を自動作成します。</p>
+        <div class="form-grid" style="margin-top:10px;">
+          <div class="form-field">
+            <label class="field-label" for="imgDeckTitleInput">発表タイトル</label>
+            <input type="text" id="imgDeckTitleInput" class="field-input" maxlength="100" placeholder="例：〇〇プロジェクト発表" />
+          </div>
+          <div class="form-field">
+            <label class="field-label" for="imgDeckDurationInput">発表時間（秒）</label>
+            <input type="number" id="imgDeckDurationInput" class="field-input" min="30" max="7200" value="300" />
+          </div>
+        </div>
+        <div class="btn-group">
+          <button type="button" class="btn-secondary" id="btnPickImages">画像ファイルを追加（複数選択可）</button>
+          <input type="file" id="imgFilesInput" accept="image/png,image/jpeg,image/webp,image/svg+xml" multiple style="display:none;" />
+        </div>
+        <div class="drop-zone" id="imgDropZone">
+          ここにスライド画像（複数枚）をドラッグ＆ドロップ
+        </div>
+        <div class="img-deck-list" id="imgDeckList"></div>
+        <div class="btn-group" style="margin-top:12px;">
+          <button type="button" class="btn-primary" id="btnCreateFromImages" disabled>この画像で発表をつくる</button>
+          <button type="button" class="btn-secondary" id="btnClearImages" style="display:none;">画像をすべて外す</button>
+        </div>
       </div>
     </div>
 
-    <div class="obs-section">
-      <h3><span>方法1：ローカルの非公開フォルダ・バンドルJSONから読み込む</span></h3>
-      <p>サーバーへ送信せず、ブラウザ内のメモリ上だけで非公開スライド（<code>project.json</code>＋HTML）を開きます。</p>
-      <div class="btn-group" style="margin-top:10px;">
-        <button class="btn-primary" id="btnPickFolder" type="button">フォルダを選択（project.json入り）</button>
-        <button class="btn-secondary" id="btnPickBundle" type="button">バンドルJSON (.json) を選択</button>
-        <input type="file" id="projectFolderInput" webkitdirectory directory multiple style="display:none;" />
-        <input type="file" id="projectBundleInput" accept=".json,application/json" style="display:none;" />
+    <!-- MODAL TAB 3: OPEN / SAVE / RECENTS -->
+    <div class="modal-panel" id="modalPanel-files">
+      <div class="obs-section">
+        <h3><span>現在の発表と保存</span></h3>
+        <p id="currentProjectSourceLabel">未読込</p>
+        <div class="btn-group" style="margin-top:8px;">
+          <button class="btn-primary" id="btnModalSaveFile" type="button">この発表をファイル保存 (.presenter.json)</button>
+          <button class="btn-secondary" id="btnLoadDemoSample" type="button">サンプル発表を見る</button>
+        </div>
       </div>
-      <div class="drop-zone" id="projectDropZone">
-        ここに <code>project.json</code>＋スライドHTML群（または <code>.bundle.json</code>）をドラッグ＆ドロップ
+
+      <div class="obs-section">
+        <h3><span>このブラウザで最近使った発表（最大5件）</span></h3>
+        <div class="recent-list" id="recentProjectsList">
+          <p style="font-size:12px;color:var(--ink-muted);">まだ履歴はありません。</p>
+        </div>
+      </div>
+
+      <div class="obs-section" style="margin-bottom:0;">
+        <h3><span>手元のファイルを開く</span></h3>
+        <p>保存した発表ファイル（<code>.presenter.json</code> / <code>.json</code>）や、AIが作った単体HTMLスライド（<code>.html</code>）を読み込めます。</p>
+        <div class="btn-group" style="margin-top:10px;">
+          <button class="btn-primary" id="btnPickBundle" type="button">発表ファイル (.json / .html) を選ぶ</button>
+          <input type="file" id="projectBundleInput" accept=".json,.html,.htm,application/json,text/html" style="display:none;" />
+        </div>
+        <div class="drop-zone" id="projectDropZone">
+          ここに発表ファイル（<code>.presenter.json</code> / <code>.html</code>）をドラッグ＆ドロップ
+        </div>
+
+        <details class="details-box">
+          <summary>詳細読込（パソコン内のローカルフォルダ・URLパス指定）</summary>
+          <div class="btn-group" style="margin-bottom:8px;">
+            <button class="btn-secondary" id="btnPickFolder" type="button">ローカルフォルダを選択</button>
+            <input type="file" id="projectFolderInput" webkitdirectory directory multiple style="display:none;" />
+          </div>
+          <form id="projectUrlForm" class="proj-url-form">
+            <input type="text" id="projectUrlInput" class="proj-url-input" placeholder="例: private/my-talk/project.json" />
+            <button class="btn-secondary" type="submit">パスで開く</button>
+          </form>
+        </details>
       </div>
     </div>
 
-    <div class="obs-section" style="margin-bottom:0;">
-      <h3><span>方法2：ローカルサーバー配下のパスを指定して開く</span></h3>
-      <p><code>private/&lt;案件名&gt;/project.json</code> に置いた非公開案件をURLパラメータで直接開けます（<code>.gitignore</code> でGitHubへは上がりません）。</p>
-      <form id="projectUrlForm" class="proj-url-form">
-        <input type="text" id="projectUrlInput" class="proj-url-input" placeholder="例: private/my-talk/project.json" />
-        <button class="btn-primary" type="submit">パスで開く</button>
-      </form>
-      <div class="inline-error" id="projectLoadError" role="alert"></div>
-    </div>
+    <div class="inline-error" id="projectLoadError" role="alert"></div>
   </div>
 </div>
 
@@ -342,8 +466,11 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="js/project-loader.js?v=20261216b"></script>
-<script src="js/audio-recorder.js?v=20261216b"></script>
-<script src="js/presenter.js?v=20261216b"></script>
+<script src="js/project-loader.js?v=20261216c"></script>
+<script src="js/project-store.js?v=20261216c"></script>
+<script src="js/ai-deck-builder.js?v=20261216c"></script>
+<script src="js/image-deck-builder.js?v=20261216c"></script>
+<script src="js/audio-recorder.js?v=20261216c"></script>
+<script src="js/presenter.js?v=20261216c"></script>
 </body>
 </html>
