@@ -1,0 +1,14 @@
+# Private slide decks, scripts, audio recordings, and personal project bundles
+private/*
+!private/.gitkeep
+
+# Local-only overrides & exported practice archives
+*.local.json
+*.bundle.json
+exports/
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc

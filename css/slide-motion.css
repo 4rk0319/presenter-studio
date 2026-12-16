@@ -1,0 +1,107 @@
+/* Semantic Motion Tokens & Reusable Slide Animation Classes
+ * Meaning-driven pacing:
+ *   .pace-fast   -> facts, frameworks, rapid elimination, lightness (220ms)
+ *   .pace-steady -> structured explanation, step-by-step build (440ms)
+ *   .pace-slow   -> pauses, questions, turning points, conclusions (880ms–1050ms)
+ */
+
+:root {
+  --ease-fast: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-steady: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-slow: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-fast: 220ms;
+  --dur-steady: 440ms;
+  --dur-slow: 880ms;
+  --dur-ma: 1050ms;
+}
+
+.anim {
+  opacity: 0;
+  transform: translateY(16px);
+  transition:
+    opacity var(--anim-dur, var(--dur-steady)) var(--anim-ease, var(--ease-steady)),
+    transform var(--anim-dur, var(--dur-steady)) var(--anim-ease, var(--ease-steady));
+}
+.anim.from-l { transform: translateX(-22px); }
+.anim.from-r { transform: translateX(22px); }
+.anim.pop { transform: scale(0.92); }
+
+.anim.pace-fast {
+  --anim-dur: var(--dur-fast);
+  --anim-ease: var(--ease-fast);
+  transform: translateY(10px);
+}
+.anim.pace-fast.from-l { transform: translateX(-14px); }
+.anim.pace-fast.from-r { transform: translateX(14px); }
+.anim.pace-fast.pop { transform: scale(0.95); }
+
+.anim.pace-slow {
+  --anim-dur: var(--dur-slow);
+  --anim-ease: var(--ease-slow);
+  transform: translateY(20px);
+}
+.anim.pace-slow.from-l { transform: translateX(-26px); }
+.anim.pace-slow.from-r { transform: translateX(26px); }
+.anim.pace-slow.pop { transform: scale(0.93); }
+
+.slide-ma .ma-wrap.pace-slow {
+  --anim-dur: var(--dur-ma);
+}
+
+.anim.shown {
+  opacity: 1;
+  transform: translate(0, 0) scale(1);
+}
+
+.fade-in {
+  opacity: 0;
+  transition: opacity var(--anim-dur, var(--dur-steady)) var(--anim-ease, var(--ease-steady));
+}
+.fade-in.pace-fast { --anim-dur: var(--dur-fast); --anim-ease: var(--ease-fast); }
+.fade-in.pace-slow { --anim-dur: var(--dur-slow); --anim-ease: var(--ease-slow); }
+.fade-in.shown { opacity: 1; }
+
+.seg,
+.bar-fill {
+  width: 0%;
+  transition: width var(--bar-dur, 680ms) var(--anim-ease, var(--ease-steady));
+}
+.seg.pace-fast,
+.bar-fill.pace-fast { --bar-dur: 380ms; --anim-ease: var(--ease-fast); }
+.seg.pace-slow,
+.bar-fill.pace-slow { --bar-dur: 1050ms; --anim-ease: var(--ease-slow); }
+.seg.shown,
+.bar-fill.shown { width: var(--w); }
+
+.draw {
+  stroke-dasharray: var(--len, 600);
+  stroke-dashoffset: var(--len, 600);
+  transition: stroke-dashoffset var(--draw-dur, 720ms) var(--anim-ease, var(--ease-steady));
+}
+.draw.pace-fast { --draw-dur: 400ms; --anim-ease: var(--ease-fast); }
+.draw.pace-slow { --draw-dur: 1150ms; --anim-ease: var(--ease-slow); }
+.draw.shown { stroke-dashoffset: 0; }
+
+.strike {
+  transition: width var(--strike-dur, 320ms) var(--anim-ease, var(--ease-fast));
+}
+.strike.pace-fast { --strike-dur: 210ms; --anim-ease: var(--ease-fast); }
+.strike.pace-slow { --strike-dur: 680ms; --anim-ease: var(--ease-slow); }
+.strike.shown { width: calc(100% + 8px); }
+
+@media (prefers-reduced-motion: reduce) {
+  .anim, .fade-in {
+    transform: none !important;
+    transition-duration: 150ms !important;
+  }
+  .seg, .bar-fill, .draw, .strike {
+    transition-duration: 150ms !important;
+  }
+}
+
+@media print {
+  .anim, .fade-in { opacity: 1 !important; transform: none !important; transition: none !important; }
+  .seg, .bar-fill { width: var(--w) !important; transition: none !important; }
+  .draw { stroke-dashoffset: 0 !important; transition: none !important; }
+  .strike { width: calc(100% + 8px) !important; transition: none !important; }
+}

@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>汎用プレゼンテンプレート — サンプルデッキ</title>
+<link rel="stylesheet" href="../../css/slide-motion.css">
+<style>
+  :root {
+    --white: #FFFFFF;
+    --black: #1F1F1F;
+    --blue: #2E66B8;
+    --red: #C94A4A;
+    --yellow: #E8C547;
+    --stage-w: 1280px;
+    --stage-h: 720px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #111111; color: var(--black);
+    font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  #app { position: relative; width: 100vw; height: 100vh; overflow: hidden; }
+  #viewport-shell {
+    position: absolute; top: calc(50% - 26px); left: 50%;
+    width: var(--stage-w); height: var(--stage-h);
+    transform-origin: center center; background: var(--white); overflow: hidden;
+  }
+  #rail { position: absolute; top: 0; left: 0; width: 100%; height: 6px; background: #EEEEEE; z-index: 40; }
+  #rail-fill { height: 100%; width: 33%; background: var(--blue); transition: width 360ms var(--ease-fast); }
+  .slide {
+    position: absolute; inset: 0; width: 1280px; height: 720px;
+    padding: 42px 60px 30px 60px; background: var(--white);
+    display: none; flex-direction: column; justify-content: space-between;
+  }
+  .slide.active { display: flex; }
+  .slide.slide-ma {
+    background: #1F1F1F; color: #FFFFFF;
+    justify-content: center; align-items: center; text-align: center; padding: 64px 96px;
+  }
+  .slide-ma .ma-num {
+    position: absolute; top: 36px; right: 60px;
+    font-size: 16px; font-weight: 700; color: rgba(255,255,255,0.42);
+  }
+  .slide-ma .ma-wrap { max-width: 980px; display: flex; flex-direction: column; align-items: center; gap: 22px; }
+  .slide-ma .ma-kicker { font-size: 17px; font-weight: 700; letter-spacing: 0.14em; color: var(--yellow); }
+  .slide-ma .ma-main { font-size: 50px; font-weight: 900; line-height: 1.38; color: #FFFFFF; }
+  .slide-ma .ma-bar { width: 72px; height: 4px; border-radius: 2px; background: var(--blue); }
+
+  .head {
+    display: flex; align-items: flex-end; justify-content: space-between;
+    padding-bottom: 12px; border-bottom: 3px solid var(--black);
+  }
+  .tag {
+    display: inline-block; font-size: 12.5px; font-weight: 900; letter-spacing: 0.08em;
+    color: var(--white); background: var(--black); padding: 3px 9px; margin-bottom: 6px;
+  }
+  .tag.blue { background: var(--blue); }
+  .title { font-size: 30px; font-weight: 900; line-height: 1.2; color: var(--black); }
+  .num { font-size: 18px; font-weight: 900; color: var(--black); margin-left: 20px; }
+  .body { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 14px 0 8px 0; }
+  .g3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; align-items: stretch; }
+  .g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; align-items: stretch; }
+  .card {
+    border: 2.5px solid var(--black); background: var(--white);
+    padding: 20px 22px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .card.blue { border-color: var(--blue); }
+  .card.red { border-color: var(--red); }
+  .card.fill-yellow { background: var(--yellow); border-color: var(--black); }
+  .k-label { font-size: 13px; font-weight: 900; letter-spacing: 0.06em; }
+  .k-label.blue { color: var(--blue); }
+  .k-label.red { color: var(--red); }
+  .stat { font-size: 46px; font-weight: 900; line-height: 1.05; }
+  .stat.blue { color: var(--blue); }
+  .h3 { font-size: 20px; font-weight: 900; line-height: 1.35; }
+  .p { font-size: 15px; font-weight: 500; line-height: 1.65; color: #1F1F1F; }
+  .foot {
+    padding: 12px 20px; background: #F4F7FC; border-left: 6px solid var(--blue);
+    border-radius: 6px; display: flex; align-items: center; min-height: 54px;
+  }
+  .foot-msg { font-size: 21px; font-weight: 900; color: var(--black); }
+  .foot-msg .b { color: var(--blue); }
+
+  #controls {
+    position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%);
+    height: 38px; background: #000000; border: 1px solid #444444; border-radius: 6px;
+    padding: 0 12px; display: flex; align-items: center; gap: 7px; z-index: 100; color: #FFFFFF; font-size: 12px;
+  }
+  body.capture-mode #controls { display: none; }
+  .ctrl-btn {
+    background: #222222; color: #FFFFFF; border: 1px solid #555555; border-radius: 4px;
+    padding: 4px 9px; font-size: 11.5px; font-weight: 700; cursor: pointer; font-family: inherit;
+  }
+  .ctrl-btn.active { background: var(--blue); border-color: var(--blue); }
+  #dots { display: flex; align-items: center; gap: 5px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #555555; border: none; cursor: pointer; }
+  .dot.active { background: var(--yellow); }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="viewport-shell">
+    <div id="rail"><div id="rail-fill"></div></div>
+
+    <section class="slide slide-ma active" data-slide="1">
+      <div class="ma-num">01 / 03</div>
+      <div class="ma-wrap anim pop pace-slow" data-delay="100">
+        <div class="ma-kicker">SAMPLE TEMPLATE</div>
+        <h1 class="ma-main">「間」と「速度」で、<br>伝わるリズムをつくる。</h1>
+        <div class="ma-bar"></div>
+      </div>
+    </section>
+
+    <section class="slide" data-slide="2">
+      <div class="head">
+        <div>
+          <span class="tag blue">モーションの意味付けサンプル</span>
+          <h1 class="title">システムとスライドを分け、意味のある速度で伝える。</h1>
+        </div>
+        <div class="num">02 / 03</div>
+      </div>
+      <div class="body">
+        <div class="g3">
+          <div class="card blue anim pace-fast" data-delay="100">
+            <div class="k-label blue">速（220ms）｜事実・枠組み</div>
+            <div class="stat blue"><span data-count="220">0</span><span style="font-size:20px;">ms</span></div>
+            <p class="p">前提事実や選択肢の排除など、テンポよく見せたい要素は短くキレのある速度で提示します。</p>
+          </div>
+          <div class="card fill-yellow anim pace-steady" data-delay="480">
+            <div class="k-label">標準（440ms）｜構造の解説</div>
+            <div class="stat"><span data-count="440">0</span><span style="font-size:20px;">ms</span></div>
+            <p class="p">図解や比較など、話の組み立てに合わせて理解を促す要素は標準速度で積み上げます。</p>
+          </div>
+          <div class="card red anim pace-slow" data-delay="960">
+            <div class="k-label red">ゆったり（880ms）｜核心・余韻</div>
+            <div class="stat" style="color:var(--red);"><span data-count="880">0</span><span style="font-size:20px;">ms</span></div>
+            <p class="p">問いかけ・転換点・結論など、聴衆の頭に残したい言葉はゆったりと落ち着かせます。</p>
+          </div>
+        </div>
+      </div>
+      <div class="foot anim pace-slow" data-delay="960">
+        <div class="foot-msg">表示速度に<span class="b">「意味」</span>を持たせて、非公開案件へ再利用する。</div>
+      </div>
+    </section>
+
+    <section class="slide" data-slide="3">
+      <div class="head">
+        <div>
+          <span class="tag">非公開分離ワークフロー</span>
+          <h1 class="title">本番の非公開スライドを安全に読み込んで使う。</h1>
+        </div>
+        <div class="num">03 / 03</div>
+      </div>
+      <div class="body">
+        <div class="g2">
+          <div class="card blue anim from-l pace-steady" data-delay="120">
+            <div class="k-label blue">STEP 1：システム本体（GitHub管理）</div>
+            <div class="h3">公開リポジトリには汎用エンジンだけ</div>
+            <p class="p">発表者UI・タイムキーパー・録音・OBS連動・リフレクション機能はすべて汎用化され、固有データを含みません。</p>
+          </div>
+          <div class="card anim from-r pace-slow" data-delay="620">
+            <div class="k-label red">STEP 2：非公開スライド（ローカル）</div>
+            <div class="h3">private/ またはファイル選択で読込</div>
+            <p class="p">本番スライドHTMLと台本JSONは .gitignore 対象フォルダに置き、実行時にシステムへ乗せて練習・録画できます。</p>
+          </div>
+        </div>
+      </div>
+      <div class="foot anim pace-slow" data-delay="620">
+        <div class="foot-msg">上部「案件を開く」から非公開スライドを読み込んで開始できます。</div>
+      </div>
+    </section>
+  </div>
+
+  <div id="controls" role="toolbar" aria-label="スライド操作">
+    <button class="ctrl-btn" id="btn-prev" type="button">◀ 前へ</button>
+    <div id="dots"></div>
+    <button class="ctrl-btn" id="btn-next" type="button">次へ ▶</button>
+    <span id="slide-counter">01 / 03</span>
+    <span id="step-badge">Step 1/1</span>
+    <button class="ctrl-btn active" id="btn-mode" type="button">ステップ</button>
+    <button class="ctrl-btn" id="btn-replay" type="button">再生</button>
+    <button class="ctrl-btn" id="btn-complete" type="button">完成</button>
+  </div>
+</div>
+<script src="../../js/slide-runtime.js"></script>
+</body>
+</html>

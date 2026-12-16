@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>プレゼン資料＋発表者UI</title>
+<link rel="stylesheet" href="css/presenter.css?v=20261216b">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark"></div>
+    <div class="brand-title" id="brandTitle">プレゼン資料＋発表者UI</div>
+  </div>
+
+  <div class="seg-group" role="tablist" aria-label="画面モード">
+    <button class="seg-btn active" data-tab="studio" type="button">発表者UI</button>
+    <button class="seg-btn" data-tab="project" type="button">投影のみ (F)</button>
+    <button class="seg-btn" data-tab="full" type="button">全体台本</button>
+    <button class="seg-btn" data-tab="qa" type="button">対話Q&amp;A</button>
+    <button class="seg-btn" data-tab="reflect" type="button">リフレクション<span class="ref-tab-badge" id="refTabBadge" style="display:none;">0</span></button>
+  </div>
+
+  <div class="tools">
+    <button class="tool-btn" id="btnProjectOpen" type="button" title="非公開スライド・別案件を読み込む">案件を開く</button>
+    <div class="seg-group" id="deckSwitchGroup" aria-label="資料バージョン切替" style="display:none;"></div>
+    <button class="tool-btn" id="btnFontDown" type="button" title="台本文字を小さく">A-</button>
+    <button class="tool-btn" id="btnFontUp" type="button" title="台本文字を大きく">A+</button>
+    <button class="tool-btn" id="btnEdit" type="button" title="台本を直接編集">編集</button>
+    <button class="tool-btn obs-btn" id="btnObsOpen" type="button" title="OBS録画用スライド出力・設定"><span class="obs-dot"></span>OBS録画</button>
+    <button class="tool-btn" id="btnTheme" type="button" title="話す側UIを暗転 (D)">暗転</button>
+  </div>
+</header>
+
+<!-- VIEW 1: COMBINED STUDIO (SLIDES + SPEAKER UI) -->
+<main id="view-studio" class="view active">
+  <div class="studio-layout">
+    <!-- LEFT: LIVE SLIDE STAGE -->
+    <section class="stage-pane">
+      <div class="card stage-card">
+        <div class="stage-head">
+          <div class="btn-group">
+            <span class="badge badge-blue" id="sSlideBadge">SLIDE 01 / 01</span>
+            <span class="badge badge-neutral" id="sDeckBadge" style="display:none;"></span>
+            <span class="badge badge-yellow" id="sStepBadge">Step 1 / 1</span>
+          </div>
+          <div class="btn-group">
+            <button class="tool-btn" id="btnCompleteSlide" type="button" title="現在スライドを全表示 (E)">全表示 (E)</button>
+            <button class="tool-btn" id="btnReplaySlide" type="button" title="現在スライドを最初から (R)">再生し直す (R)</button>
+          </div>
+        </div>
+
+        <div class="slide-frame-wrap">
+          <iframe id="studioFrame" class="slide-frame" title="プレゼンテーションスライド"></iframe>
+        </div>
+
+        <div class="transport-bar">
+          <div class="btn-group">
+            <button class="btn-secondary" id="btnPrevSlide" type="button">≪ 前スライド</button>
+            <button class="btn-secondary" id="btnPrevStep" type="button">← 前ステップ</button>
+          </div>
+          <div class="btn-group">
+            <button class="btn-primary" id="btnNextStep" type="button">次ステップ →</button>
+            <button class="btn-secondary" id="btnNextSlide" type="button">次スライド ≫</button>
+          </div>
+        </div>
+
+        <div class="slide-strip" id="slideStrip"></div>
+      </div>
+
+      <div class="card next-card">
+        <div style="min-width:0;">
+          <div class="next-lbl">次のスライドと入り</div>
+          <div class="next-title" id="sNextTitle"></div>
+          <div class="next-line" id="sNextLine"></div>
+        </div>
+        <button class="btn-secondary" id="btnJumpNext" type="button" style="flex-shrink:0;">次へ</button>
+      </div>
+    </section>
+
+    <!-- RIGHT: SPEAKER CONSOLE -->
+    <aside class="speaker-pane">
+      <div class="card timer-strip">
+        <div style="flex:1;min-width:180px;">
+          <div class="timer-left">
+            <span class="timer-val" id="timerDisplay">00:00</span>
+            <span class="timer-meta" id="timerRemain">残り 00:00</span>
+          </div>
+          <div class="timeline-bar" id="timelineBar"><div class="tl-playhead" id="tlPlayhead"></div></div>
+          <div class="tl-legend" id="tlLegend"></div>
+          <div class="timer-meta" id="paceStatus" style="margin-top:4px;font-weight:700;">Tキーまたは開始で計測</div>
+        </div>
+        <div class="btn-group">
+          <button class="btn-sync-rec" id="btnTimerRecSync" type="button" title="マイク許可後に録音開始と同時にタイムキーパーを開始・停止 (S)">● 録音＋計測 (S)</button>
+          <button class="btn-primary" id="btnTimerToggle" type="button">開始 (T)</button>
+          <button class="btn-secondary" id="btnTimerReset" type="button">リセット</button>
+        </div>
+      </div>
+
+      <div class="card script-panel">
+        <div class="script-panel-head">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div class="btn-group">
+              <span class="badge badge-neutral" id="sBlockBadge">セクション</span>
+              <span class="badge badge-yellow" id="sTimeBadge">0:00〜0:00</span>
+            </div>
+            <button class="tool-btn" id="btnQuickNoteToggle" type="button" style="display:none;">補足メモ</button>
+          </div>
+          <h1 class="script-panel-title" id="sSlideTitle"></h1>
+          <div class="slide-pace-wrap">
+            <div class="slide-pace-head"><span id="slidePaceLabel">現在スライド目安：00:00 / 00:00</span><span id="beatPaceHint">タイマー開始で目安バーが動きます</span></div>
+            <div class="slide-pace-track"><div class="slide-pace-fill" id="slidePaceFill"></div></div>
+          </div>
+        </div>
+
+        <div class="step-chips" id="sStepChips"></div>
+
+        <div class="script-scroll" id="sScriptScroll">
+          <div id="quickNoteSlot"></div>
+          <div id="sBeatList" style="display:flex;flex-direction:column;gap:9px;"></div>
+        </div>
+
+        <div class="audio-dock" id="audioDock">
+          <div class="audio-dock-top">
+            <span class="audio-dock-title">
+              <span id="audioTargetLabel">パート録音：SLIDE 01・Step 1</span>
+              <span class="audio-meter" id="audioMeter"><span class="audio-meter-fill" id="audioMeterFill"></span></span>
+            </span>
+            <span class="audio-dur-pill" id="audioDurBadge">未録音</span>
+          </div>
+          <div class="audio-controls-row">
+            <button type="button" class="aud-btn rec-btn" id="btnRecToggle" title="このパートをマイク録音 / 停止 (V)">● 録音 (V)</button>
+            <button type="button" class="aud-btn play-btn playing" id="btnAutoSplit" title="録音中にステップを移動すると自動保存して次パートの録音を継続">ステップ連動: ON</button>
+            <button type="button" class="aud-btn play-btn" id="btnAudioPlay" disabled title="このパートの録音を再生 / 停止 (P)">▶ 再生 (P)</button>
+            <button type="button" class="aud-btn" id="btnAudioSpeed" title="再生速度を切替">1.0x</button>
+            <button type="button" class="aud-btn" id="btnPlaySlideSeq" title="このスライド内の録音済みパートを順に再生">▶ スライド通し</button>
+            <button type="button" class="aud-btn" id="btnAudioUpload" title="音声ファイル(.mp3/.wav/.m4a等)をこのパートに配置">ファイル読込</button>
+            <button type="button" class="aud-btn" id="btnAudioExportPart" style="display:none;" title="このパートの録音をWAV形式で書き出し">↓ パート保存</button>
+            <button type="button" class="aud-btn" id="btnAudioExportAll" disabled title="録音済みの全パートを1本のWAVファイルに結合して書き出し">↓ 通しWAV</button>
+            <button type="button" class="aud-btn" id="btnAudioExportZip" title="全パート個別WAV・通しWAV・台本・リフレクションをZIPで一括書き出し">↓ 全体ZIP</button>
+            <button type="button" class="aud-btn danger-btn" id="btnAudioDelete" style="display:none;" title="このパートの録音を削除">削除</button>
+            <input type="file" id="audioFileInput" accept="audio/*" style="display:none;" />
+          </div>
+          <div class="audio-seek-row" id="audioSeekRow">
+            <div class="audio-seek-track" id="audioSeekTrack" title="クリックで再生位置を移動">
+              <div class="audio-seek-fill" id="audioSeekFill"></div>
+            </div>
+            <span class="audio-seek-time" id="audioSeekTime">0:00 / 0:00</span>
+          </div>
+        </div>
+
+        <div class="reflect-dock" id="reflectDock">
+          <div class="reflect-dock-top">
+            <span class="reflect-target" id="refTargetLabel">リフレクション対象：SLIDE 01・Step 1</span>
+            <div style="display:flex;gap:5px;align-items:center;">
+              <button class="ref-btn-sm flag" id="btnQuickFlag" type="button" title="今のスライド・ステップを要確認として即記録 (B)">⚑ 要確認 (B)</button>
+              <button class="ref-btn-sm" id="btnDockCopy" type="button" title="未解決メモを修正指示形式でコピー">メモコピー</button>
+              <button class="ref-btn-sm" id="btnOpenReflectTab" type="button">一覧</button>
+            </div>
+          </div>
+          <div class="reflect-cats" id="refCatChips"></div>
+          <div class="reflect-form-row">
+            <input type="text" id="refInput" class="reflect-input" placeholder="変更点・気づきをメモ（Mキーで入力 / Enterで保存）" />
+            <button type="button" id="btnAddRef" class="ref-btn-sm primary">＋記録</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<!-- VIEW 2: AUDIENCE PROJECTION MODE -->
+<main id="view-project" class="view">
+  <div class="project-wrap">
+    <div class="project-stage">
+      <iframe id="projectFrame" class="slide-frame" title="投影用スライド"></iframe>
+    </div>
+  </div>
+  <div class="project-float">
+    <span id="projStatus">01/01 ・ Step 1/1</span>
+    <button id="btnProjPrev" type="button">←</button>
+    <button id="btnProjNext" type="button">→</button>
+    <button id="btnProjClean" type="button" title="OBS用にUIを完全非表示 (H)">UI隠す (H)</button>
+    <button id="btnProjExit" type="button">発表者UIへ戻る (Esc)</button>
+  </div>
+</main>
+
+<!-- VIEW 3: FULL SCRIPT -->
+<main id="view-full" class="view">
+  <div class="container-narrow">
+    <div class="full-toolbar">
+      <div>
+        <h2 id="fullHeading" style="font-size:17px;font-weight:800;">トークスクリプト一覧</h2>
+        <p id="fullMetaSub" style="font-size:12.5px;color:var(--ink-sub);margin-top:2px;"></p>
+      </div>
+      <div class="btn-group">
+        <button class="btn-secondary" id="btnCopyAll" type="button">全文コピー</button>
+        <button class="btn-secondary" id="btnResetEdits" type="button">編集を初期化</button>
+        <button class="btn-primary" id="btnPrintFull" type="button">印刷 / PDF保存</button>
+      </div>
+    </div>
+    <div id="fullScriptContainer"></div>
+  </div>
+</main>
+
+<!-- VIEW 4: Q&A -->
+<main id="view-qa" class="view">
+  <div class="container-narrow">
+    <div style="margin-bottom:10px;">
+      <h2 id="qaViewTitle" style="font-size:17px;font-weight:800;">対話・質疑応答 Q&amp;A</h2>
+      <p id="qaViewSub" style="font-size:12.5px;color:var(--ink-sub);margin-top:2px;"></p>
+    </div>
+    <div class="card qa-framework" id="qaFramework"></div>
+    <input type="search" id="qaSearch" class="qa-search" placeholder="キーワードで絞り込み">
+    <div id="qaContainer"></div>
+  </div>
+</main>
+
+<!-- VIEW 5: REFLECTION / SELF-REVIEW -->
+<main id="view-reflect" class="view">
+  <div class="container-narrow">
+    <div class="ref-summary-bar">
+      <div>
+        <h2 style="font-size:17px;font-weight:800;">リフレクション・修正メモ一覧</h2>
+        <p id="refSummaryText" style="font-size:12.5px;color:var(--ink-sub);margin-top:2px;">未解決 0件 / 解決済み 0件（クリックで該当スライド・ステップへ移動）</p>
+      </div>
+      <div style="display:flex;gap:7px;flex-wrap:wrap;">
+        <button type="button" id="btnCopyReflections" class="ref-btn-sm primary">未解決メモを修正指示としてコピー</button>
+        <button type="button" id="btnClearResolved" class="ref-btn-sm">解決済みを削除</button>
+      </div>
+    </div>
+    <div class="ref-audio-review-bar" id="refAudioReviewBar">
+      <div>
+        <div class="ref-audio-meta" id="refAudioSummary">録音済み：0 / 0 パート（合計 0:00）</div>
+        <div class="ref-audio-sub" id="refAudioNowPlaying">発表者UIで各パートを録音（Vキー）または音声ファイル読込すると、ここで通し再生しながら印象をリフレクションできます。</div>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+        <button type="button" class="aud-btn play-btn" id="btnRefPlayAll">▶ 録音済みを通し再生</button>
+        <button type="button" class="aud-btn" id="btnRefSpeed">1.0x</button>
+        <button type="button" class="aud-btn" id="btnRefExportAllWav" disabled title="録音済みの全パートを1本のWAVファイルに結合して書き出し">↓ 通しWAV書き出し</button>
+        <button type="button" class="aud-btn" id="btnRefExportZip" title="全パート個別WAV・通しWAV・台本・リフレクションをZIPで一括書き出し">↓ 全体ZIP書き出し</button>
+        <button type="button" class="aud-btn" id="btnRefJumpPlaying" style="display:none;">再生中パートへ移動</button>
+      </div>
+    </div>
+    <div class="ref-filter-row" id="refStatusFilters">
+      <button type="button" class="ref-cat-chip active" data-ref-status="open">未解決のみ</button>
+      <button type="button" class="ref-cat-chip" data-ref-status="all">すべて</button>
+      <button type="button" class="ref-cat-chip" data-ref-status="resolved">解決済み</button>
+      <span style="width:1px;background:var(--border);margin:0 4px;"></span>
+      <button type="button" class="ref-cat-chip active" data-ref-fcat="all">全カテゴリ</button>
+    </div>
+    <div id="reflectListContainer"></div>
+  </div>
+</main>
+
+<!-- PROJECT LOADER MODAL -->
+<div class="modal-backdrop" id="projectModal" role="dialog" aria-modal="true" aria-labelledby="projectModalTitle">
+  <div class="modal-box">
+    <div class="modal-head">
+      <div class="modal-title" id="projectModalTitle">非公開スライド・案件を読み込む</div>
+      <button class="tool-btn" id="btnProjectClose" type="button">閉じる</button>
+    </div>
+
+    <div class="obs-section">
+      <h3><span>現在の案件</span></h3>
+      <p id="currentProjectSourceLabel">未読込</p>
+      <div class="btn-group" style="margin-top:8px;">
+        <button class="btn-secondary" id="btnLoadDemoSample" type="button">汎用サンプルを読込</button>
+        <button class="btn-secondary" id="btnExportBundle" type="button" title="現在の設定とスライドHTMLを単一JSONにまとめる">ポータブルJSON書き出し</button>
+      </div>
+    </div>
+
+    <div class="obs-section">
+      <h3><span>方法1：ローカルの非公開フォルダ・バンドルJSONから読み込む</span></h3>
+      <p>サーバーへ送信せず、ブラウザ内のメモリ上だけで非公開スライド（<code>project.json</code>＋HTML）を開きます。</p>
+      <div class="btn-group" style="margin-top:10px;">
+        <button class="btn-primary" id="btnPickFolder" type="button">フォルダを選択（project.json入り）</button>
+        <button class="btn-secondary" id="btnPickBundle" type="button">バンドルJSON (.json) を選択</button>
+        <input type="file" id="projectFolderInput" webkitdirectory directory multiple style="display:none;" />
+        <input type="file" id="projectBundleInput" accept=".json,application/json" style="display:none;" />
+      </div>
+      <div class="drop-zone" id="projectDropZone">
+        ここに <code>project.json</code>＋スライドHTML群（または <code>.bundle.json</code>）をドラッグ＆ドロップ
+      </div>
+    </div>
+
+    <div class="obs-section" style="margin-bottom:0;">
+      <h3><span>方法2：ローカルサーバー配下のパスを指定して開く</span></h3>
+      <p><code>private/&lt;案件名&gt;/project.json</code> に置いた非公開案件をURLパラメータで直接開けます（<code>.gitignore</code> でGitHubへは上がりません）。</p>
+      <form id="projectUrlForm" class="proj-url-form">
+        <input type="text" id="projectUrlInput" class="proj-url-input" placeholder="例: private/my-talk/project.json" />
+        <button class="btn-primary" type="submit">パスで開く</button>
+      </form>
+      <div class="inline-error" id="projectLoadError" role="alert"></div>
+    </div>
+  </div>
+</div>
+
+<!-- OBS RECORDING MODAL -->
+<div class="modal-backdrop" id="obsModal" role="dialog" aria-modal="true" aria-labelledby="obsModalTitle">
+  <div class="modal-box">
+    <div class="modal-head">
+      <div class="modal-title" id="obsModalTitle">OBS Studio 録画モード</div>
+      <button class="tool-btn" id="btnObsClose" type="button">閉じる</button>
+    </div>
+
+    <div class="obs-section">
+      <h3>
+        <span>方法1：スライド専用ウィンドウを開く（推奨・台本を見ながら録画）</span>
+        <span class="badge badge-neutral" id="obsConnBadge">未接続</span>
+      </h3>
+      <p>1280×720（16:9）のスライド専用ウィンドウを別窓で開きます。発表者UIで台本を見ながら <strong>→ / Space</strong> を押すと、OBSに映したスライドだけがリアルタイムで連動します。</p>
+      <div class="btn-group" style="margin-top:10px;">
+        <button class="btn-primary" id="btnLaunchObsWin" type="button">OBS出力ウィンドウを開く (1280×720)</button>
+        <button class="btn-secondary" id="btnResyncObs" type="button">再同期</button>
+      </div>
+      <div class="obs-alert" id="obsPopupWarn">
+        現在のプレビュー環境では別ウィンドウの起動が制限されています。Chrome または Edge で直接開くと、2ウィンドウ連動のOBS出力ウィンドウがそのまま使えます（1画面で録画する場合は下の方法2が使えます）。
+      </div>
+    </div>
+
+    <div class="obs-section">
+      <h3><span>方法2：この画面をOBSクリーン投影にする（1画面録画）</span></h3>
+      <p>ツールバーやボタンを完全に消した純粋な16:9スライド表示へ切り替えます。戻すときは <strong>H</strong> または <strong>Esc</strong> キーを押してください。</p>
+      <div class="btn-group" style="margin-top:10px;">
+        <button class="btn-secondary" id="btnEnterObsClean" type="button">UI完全非表示で投影開始 (H)</button>
+      </div>
+    </div>
+
+    <div class="obs-section" style="margin-bottom:0;">
+      <h3><span>OBS Studio 推奨設定</span></h3>
+      <ul>
+        <li><strong>ソース追加</strong>：「ウィンドウキャプチャ」→ ウィンドウ欄で <strong id="obsTargetWindowName">[OBS出力] スライド</strong> を選択</li>
+        <li><strong>タイトルバーを消す</strong>：OBSプレビュー上で <strong>Altキーを押しながら上端を下にドラッグ</strong>して切り抜き、右クリック →「変換」→「<strong>画面に合わせる（Ctrl+F）</strong>」</li>
+        <li><strong>別モニターがある場合</strong>：OBS出力ウィンドウを別モニターへ移動し、<strong>画面をダブルクリック（またはFキー）</strong>で完全全画面表示</li>
+        <li><strong>映像・出力設定</strong>：1920×1080（または 1280×720）／ FPS 30 ／ MP4 ／ 2500〜4000 kbps</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="js/project-loader.js?v=20261216b"></script>
+<script src="js/audio-recorder.js?v=20261216b"></script>
+<script src="js/presenter.js?v=20261216b"></script>
+</body>
+</html>

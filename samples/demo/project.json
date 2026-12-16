@@ -1,0 +1,132 @@
+{
+  "schemaVersion": "1.0",
+  "projectId": "sample-demo",
+  "storageNamespace": "sample_demo_v1",
+  "title": "汎用プレゼンテンプレート｜発表者UI",
+  "obsWindowTitle": "[OBS出力] サンプルスライド",
+  "exportPrefix": "sample_demo",
+  "targetDurationSec": 180,
+  "warnBeforeSec": 30,
+  "timelineBlocks": [
+    { "id": "intro", "label": "問いかけ", "durationSec": 30, "colorClass": "p-ma" },
+    { "id": "body", "label": "構造説明", "durationSec": 90, "colorClass": "p-do" },
+    { "id": "end", "label": "まとめ", "durationSec": 60, "colorClass": "p-next" }
+  ],
+  "quickNote": {
+    "buttonLabel": "運用メモ",
+    "title": "非公開スライドの乗せ方",
+    "body": "上部の「案件を開く」から private/ 配下の project.json またはローカルフォルダを読み込むと、GitHub 公開コードと完全に分離したまま本番スライドを練習・録画できます。"
+  },
+  "reflectionCategories": [
+    "台本・言い回し",
+    "ステップ分割",
+    "配置・図解",
+    "間・テンポ",
+    "声・印象",
+    "事実・数値"
+  ],
+  "decks": [
+    {
+      "id": "main",
+      "label": "標準版",
+      "htmlPath": "deck_main.html"
+    }
+  ],
+  "slides": [
+    {
+      "id": 1,
+      "isMa": true,
+      "block": "【間①】導入",
+      "partClass": "p-ma",
+      "title": "なぜ「間」と「速度」を分けて伝えるのか。",
+      "purpose": "黒背景1フレーズで注意を引き、間を取って本題へ入る。",
+      "startSec": 0,
+      "endSec": 30,
+      "showQuickNote": false,
+      "beats": [
+        {
+          "label": "冒頭の問いかけ",
+          "cue": "黒画面に問いをゆっくり表示",
+          "pause": "間 1.5秒",
+          "text": "突然ですが、あなたのプレゼンでは「どの情報を早く出し、どの言葉に間を置くか」を決めていますか？",
+          "tone": {
+            "type": "deep",
+            "text": "少し落とした声で丁寧に問いかける"
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "isMa": false,
+      "block": "② 本論・構造",
+      "partClass": "p-do",
+      "title": "システムとスライドを分け、意味のある速度で伝える。",
+      "purpose": "3つのモーション速度（速・標準・ゆったり）と非公開分離の仕組みを示す。",
+      "startSec": 30,
+      "endSec": 120,
+      "showQuickNote": true,
+      "beats": [
+        {
+          "label": "事実と前提（速）",
+          "cue": "左カードが220msでキレよく表示",
+          "text": "前提となるデータやUI構造は、迷いなく素早く表示して聴衆の視線を整えます。"
+        },
+        {
+          "label": "構造の組み立て（標準）",
+          "cue": "中央カードが440ms・数値カウントで表示",
+          "text": "課題や数値の根拠は、話のペースに合わせて無理なく頭に入る標準速度で積み上げます。"
+        },
+        {
+          "label": "核心の定着（ゆったり）",
+          "cue": "右カードと下部結論バーが880msで表示",
+          "pause": "間 0.8秒",
+          "text": "そして最も伝えたい転換点や結論は、余韻を残して記憶に定着させます。",
+          "tone": {
+            "type": "bright",
+            "text": "要点を区切って明瞭に言い切る"
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "isMa": false,
+      "block": "③ 結び",
+      "partClass": "p-next",
+      "title": "本番の非公開スライドを安全に読み込んで使う。",
+      "purpose": "プロジェクト差し替え運用の確認と終了待機。",
+      "startSec": 120,
+      "endSec": 180,
+      "showQuickNote": false,
+      "beats": [
+        {
+          "label": "運用手順の確認",
+          "cue": "左の手順カードを標準表示",
+          "text": "自分の発表を作るときは、private フォルダに project.json とスライドHTMLを置くだけで同じ発表者UIが使えます。"
+        },
+        {
+          "label": "結び",
+          "cue": "右カードと結論バーを表示して終了",
+          "pause": "間 1.5秒",
+          "text": "GitHub には汎用システムだけを置き、本番データは手元に保つ。これでどの発表にも繰り返し活用できます。"
+        }
+      ]
+    }
+  ],
+  "qa": {
+    "title": "対話・質疑応答 Q&A（サンプル）",
+    "subtitle": "3ステップ回答法（受け止める → 具体で返す → 考えを足す）で整理しています。",
+    "searchPlaceholder": "キーワードで絞り込み（例：非公開、速度、OBS）",
+    "items": [
+      {
+        "id": "q1",
+        "q": "非公開のスライドを外部に漏らさずに使うにはどうしますか？",
+        "tags": ["非公開", "GitHub", "セキュリティ"],
+        "accept": "ありがとうございます。データ管理で最も重視した点です。",
+        "fact": "private フォルダを .gitignore で完全除外しているほか、ブラウザのフォルダ選択や単一バンドルJSON読込もローカルメモリ完結で動作します。",
+        "think": "そのため、GitHub に汎用システムを公開したまま、本番のスライドや個人情報は手元だけで安全に運用できます。"
+      }
+    ]
+  }
+}

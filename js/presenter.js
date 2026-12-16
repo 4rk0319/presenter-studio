@@ -1,0 +1,1695 @@
+/**
+ * presenter.js
+ * Generic presentation + speaker console controller.
+ * Reads all domain content from an external manifest (project.json)
+ * and keeps private decks/scripts strictly separated from the engine.
+ */
+(function() {
+  const DEFAULT_MANIFEST_URL = "samples/demo/project.json";
+
+  let manifest = null;
+  let defaultSlides = [];
+  let slides = [];
+  let deckHtmlMap = {};
+  let reflections = [];
+
+  const state = {
+    tab: "studio",
+    deck: "",
+    slideIdx: 0,
+    beatIdx: 0,
+    showQuickNote: false,
+    editMode: false,
+    dark: false,
+    fontSize: 18,
+    timerSec: 0,
+    slideElapsed: 0,
+    beatElapsed: 0,
+    timerRunning: false,
+    qaQuery: "",
+    sourceLabel: ""
+  };
+  const refState = { cat: "", statusFilter: "open", catFilter: "all" };
+
+  let timerHandle = null;
+  let resetArmTimer = null;
+  let resetArmed = false;
+
+  const studioFrame = document.getElementById("studioFrame");
+  const projectFrame = document.getElementById("projectFrame");
+  let obsWin = null;
+  let obsChannel = null;
+
+  // Modal focus management
+  let activeModal = null;
+  let lastTriggerEl = null;
+
+  function nsKey(suffix) {
+    const ns = manifest ? manifest.storageNamespace : "presenter_studio";
+    return ns + "_" + suffix;
+  }
+
+  function getLegacyKey(kind) {
+    if (!manifest || !manifest.legacyStorageKeys) return "";
+    return manifest.legacyStorageKeys[kind] || "";
+  }
+
+  function readStorageItem(primaryKey, legacyKey) {
+    try {
+      const v = localStorage.getItem(primaryKey);
+      if (v !== null) return v;
+      if (legacyKey) return localStorage.getItem(legacyKey);
+    } catch (e) {}
+    return null;
+  }
+
+  function fmtSec(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+  }
+  function fmtShort(sec) {
+    return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
+  }
+  function escapeHtml(str) {
+    return String(str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function getDeckLabel(deckId) {
+    if (!manifest) return deckId;
+    const dk = manifest.decks.find(d => d.id === deckId);
+    return dk ? dk.label : deckId;
+  }
+
+  function getBeatText(b) {
+    if (b.deckTexts && typeof b.deckTexts[state.deck] === "string") {
+      return b.deckTexts[state.deck];
+    }
+    if (state.deck === "summit" && typeof b.summitText === "string") {
+      return b.summitText;
+    }
+    return b.text || "";
+  }
+
+  function setBeatText(b, val) {
+    if (b.deckTexts && typeof b.deckTexts[state.deck] === "string") {
+      b.deckTexts[state.deck] = val;
+    } else if (state.deck === "summit" && typeof b.summitText === "string") {
+      b.summitText = val;
+    } else {
+      b.text = val;
+    }
+  }
+
+  function highlightQuotes(text) {
+    return escapeHtml(text)
+      .replace(/『([^』]+)』/g, "<strong>『$1』</strong>")
+      .replace(/「([^」]+)」/g, "<strong>「$1」</strong>");
+  }
+
+  function showToast(msg) {
+    const el = document.getElementById("toast");
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.remove("show"), 2100);
+  }
+
+  function saveEdits() {
+    try {
+      const map = {};
+      slides.forEach(s => s.beats.forEach((b, idx) => {
+        map[s.id + "_" + idx] = b.text;
+        if (typeof b.summitText === "string") map[s.id + "_" + idx + "_summit"] = b.summitText;
+        if (b.deckTexts) {
+          Object.keys(b.deckTexts).forEach(dk => {
+            map[s.id + "_" + idx + "_deck_" + dk] = b.deckTexts[dk];
+          });
+        }
+      }));
+      localStorage.setItem(nsKey("edits"), JSON.stringify(map));
+    } catch (e) {}
+  }
+
+  function loadSavedEdits() {
+    try {
+      const rawEdits = readStorageItem(nsKey("edits"), getLegacyKey("edits"));
+      if (rawEdits) {
+        const map = JSON.parse(rawEdits);
+        slides.forEach(s => s.beats.forEach((b, idx) => {
+          const k = s.id + "_" + idx;
+          if (typeof map[k] === "string") b.text = map[k];
+          if (typeof map[k + "_summit"] === "string") b.summitText = map[k + "_summit"];
+          if (b.deckTexts) {
+            Object.keys(b.deckTexts).forEach(dk => {
+              if (typeof map[k + "_deck_" + dk] === "string") b.deckTexts[dk] = map[k + "_deck_" + dk];
+            });
+          }
+        }));
+      }
+      const rawPrefs = readStorageItem(nsKey("prefs"), getLegacyKey("prefs"));
+      if (rawPrefs) {
+        const p = JSON.parse(rawPrefs);
+        if (typeof p.dark === "boolean") state.dark = p.dark;
+        if (typeof p.fontSize === "number") state.fontSize = Math.min(28, Math.max(14, p.fontSize));
+        if (p.deck && manifest && manifest.decks.some(d => d.id === p.deck)) state.deck = p.deck;
+      }
+    } catch (e) {}
+  }
+
+  function savePrefs() {
+    try {
+      localStorage.setItem(nsKey("prefs"), JSON.stringify({
+        dark: state.dark,
+        fontSize: state.fontSize,
+        deck: state.deck
+      }));
+    } catch (e) {}
+  }
+
+  function loadReflections() {
+    reflections = [];
+    try {
+      const raw = readStorageItem(nsKey("reflect"), getLegacyKey("reflect"));
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) reflections = arr;
+      }
+    } catch (e) {}
+  }
+
+  function saveReflections() {
+    try {
+      localStorage.setItem(nsKey("reflect"), JSON.stringify(reflections));
+    } catch (e) {}
+  }
+
+  function setupObsChannel() {
+    if (obsChannel) { try { obsChannel.close(); } catch (e) {} obsChannel = null; }
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        obsChannel = new BroadcastChannel(nsKey("obs_sync"));
+      }
+    } catch (e) {}
+  }
+
+  function buildDeckSwitcher() {
+    const group = document.getElementById("deckSwitchGroup");
+    if (!group || !manifest) return;
+    group.innerHTML = "";
+    if (manifest.decks.length <= 1) {
+      group.style.display = "none";
+      return;
+    }
+    group.style.display = "inline-flex";
+    manifest.decks.forEach(dk => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "seg-btn" + (dk.id === state.deck ? " active" : "");
+      btn.dataset.deck = dk.id;
+      btn.textContent = dk.label;
+      btn.addEventListener("click", () => {
+        state.deck = dk.id;
+        savePrefs();
+        mountDecks();
+        renderStudio();
+        showToast(dk.label + " スライドへ切替");
+      });
+      group.appendChild(btn);
+    });
+  }
+
+  function buildReflectionCategoriesUI() {
+    if (!manifest) return;
+    const cats = manifest.reflectionCategories;
+    if (!cats.includes(refState.cat)) refState.cat = cats[0] || "メモ";
+
+    const dockWrap = document.getElementById("refCatChips");
+    if (dockWrap) {
+      dockWrap.innerHTML = "";
+      cats.forEach(cat => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ref-cat-chip" + (refState.cat === cat ? " active" : "");
+        btn.dataset.refCat = cat;
+        btn.textContent = cat;
+        btn.addEventListener("click", () => {
+          refState.cat = cat;
+          dockWrap.querySelectorAll(".ref-cat-chip").forEach(b => b.classList.toggle("active", b === btn));
+        });
+        dockWrap.appendChild(btn);
+      });
+    }
+
+    const filterWrap = document.getElementById("refStatusFilters");
+    if (filterWrap) {
+      filterWrap.querySelectorAll("[data-dynamic-fcat]").forEach(el => el.remove());
+      cats.forEach(cat => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ref-cat-chip" + (refState.catFilter === cat ? " active" : "");
+        btn.dataset.refFcat = cat;
+        btn.setAttribute("data-dynamic-fcat", "1");
+        btn.textContent = cat;
+        btn.addEventListener("click", () => {
+          refState.catFilter = cat;
+          filterWrap.querySelectorAll("[data-ref-fcat]").forEach(b => b.classList.toggle("active", b === btn));
+          renderReflectionsView();
+        });
+        filterWrap.appendChild(btn);
+      });
+      // Append special quick-flag filter chip at end
+      const flagChip = document.createElement("button");
+      flagChip.type = "button";
+      flagChip.className = "ref-cat-chip" + (refState.catFilter === "要確認フラグ" ? " active" : "");
+      flagChip.dataset.refFcat = "要確認フラグ";
+      flagChip.setAttribute("data-dynamic-fcat", "1");
+      flagChip.textContent = "要確認フラグ";
+      flagChip.addEventListener("click", () => {
+        refState.catFilter = "要確認フラグ";
+        filterWrap.querySelectorAll("[data-ref-fcat]").forEach(b => b.classList.toggle("active", b === flagChip));
+        renderReflectionsView();
+      });
+      filterWrap.appendChild(flagChip);
+    }
+  }
+
+  function buildTimelineLegend() {
+    const leg = document.getElementById("tlLegend");
+    if (!leg || !manifest) return;
+    leg.innerHTML = "";
+    let blocks = manifest.timelineBlocks;
+    if (!blocks) {
+      const grouped = [];
+      slides.forEach(sl => {
+        const dur = Math.max(1, sl.endSec - sl.startSec);
+        const last = grouped[grouped.length - 1];
+        if (last && last.label === sl.block) last.durationSec += dur;
+        else grouped.push({ label: sl.block, durationSec: dur });
+      });
+      blocks = grouped.slice(0, 6);
+    }
+    blocks.forEach(tb => {
+      const sp = document.createElement("span");
+      sp.textContent = tb.label + " " + fmtShort(tb.durationSec);
+      leg.appendChild(sp);
+    });
+  }
+
+  function applyManifestToShell() {
+    if (!manifest) return;
+    document.title = manifest.title;
+    const brandTitle = document.getElementById("brandTitle");
+    if (brandTitle) brandTitle.textContent = manifest.title;
+
+    const obsTargetName = document.getElementById("obsTargetWindowName");
+    if (obsTargetName) obsTargetName.textContent = manifest.obsWindowTitle;
+
+    const qBtn = document.getElementById("btnQuickNoteToggle");
+    if (qBtn) {
+      if (manifest.quickNote) {
+        qBtn.style.display = "inline-flex";
+        qBtn.textContent = manifest.quickNote.buttonLabel;
+      } else {
+        qBtn.style.display = "none";
+      }
+    }
+
+    const qaTitle = document.getElementById("qaViewTitle");
+    const qaSub = document.getElementById("qaViewSub");
+    const qaSearch = document.getElementById("qaSearch");
+    const qaFw = document.getElementById("qaFramework");
+    if (manifest.qa) {
+      if (qaTitle) qaTitle.textContent = manifest.qa.title;
+      if (qaSub) qaSub.textContent = manifest.qa.subtitle;
+      if (qaSearch) qaSearch.placeholder = manifest.qa.searchPlaceholder;
+      if (qaFw) {
+        qaFw.style.display = "grid";
+        qaFw.innerHTML = "";
+        manifest.qa.framework.forEach(box => {
+          const div = document.createElement("div");
+          div.className = "qa-step-box";
+          div.innerHTML = "<h4>" + escapeHtml(box.title) + "</h4><p>" + escapeHtml(box.desc) + "</p>";
+          qaFw.appendChild(div);
+        });
+      }
+    } else {
+      if (qaTitle) qaTitle.textContent = "対話・質疑応答 Q&A";
+      if (qaSub) qaSub.textContent = "この案件には Q&A データが登録されていません。";
+      if (qaFw) qaFw.style.display = "none";
+    }
+
+    const projLbl = document.getElementById("currentProjectSourceLabel");
+    if (projLbl) projLbl.textContent = manifest.title + "（読込元: " + state.sourceLabel + "）";
+
+    buildDeckSwitcher();
+    buildReflectionCategoriesUI();
+    buildTimelineLegend();
+    syncTopbarHeight();
+  }
+
+  function applyLoadedProject(loaded) {
+    manifest = loaded.manifest;
+    defaultSlides = JSON.parse(JSON.stringify(manifest.slides));
+    slides = JSON.parse(JSON.stringify(manifest.slides));
+    deckHtmlMap = loaded.deckHtmlMap;
+    state.sourceLabel = loaded.sourceLabel || "";
+    state.deck = manifest.decks[0].id;
+    state.slideIdx = 0;
+    state.beatIdx = 0;
+    state.showQuickNote = false;
+    state.editMode = false;
+    state.qaQuery = "";
+    const qaSearch = document.getElementById("qaSearch");
+    if (qaSearch) qaSearch.value = "";
+    resetTimer();
+
+    setupObsChannel();
+    loadSavedEdits();
+    loadReflections();
+    applyManifestToShell();
+    applyThemeAndFont();
+    mountDecks();
+
+    if (window.PresenterAudio) {
+      window.PresenterAudio.loadAllAudioTakes();
+    } else {
+      renderStudio();
+    }
+    if (state.tab === "full") renderFullScript();
+    if (state.tab === "qa") renderQA();
+    if (state.tab === "reflect") renderReflectionsView();
+  }
+
+  function mountDecks() {
+    if (!manifest || !deckHtmlMap[state.deck]) return;
+    const html = deckHtmlMap[state.deck];
+    studioFrame.srcdoc = html;
+    projectFrame.srcdoc = html;
+
+    document.querySelectorAll("[data-deck]").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.deck === state.deck);
+    });
+
+    const deckBadge = document.getElementById("sDeckBadge");
+    if (deckBadge) {
+      if (manifest.decks.length > 1) {
+        deckBadge.style.display = "inline-flex";
+        deckBadge.textContent = getDeckLabel(state.deck);
+      } else {
+        deckBadge.style.display = "none";
+      }
+    }
+    if (obsWin && !obsWin.closed) {
+      writeObsWindowContent();
+    }
+  }
+
+  function syncFrames(type = "sync") {
+    const s = slides[state.slideIdx];
+    if (!s) return;
+    const msg = {
+      type,
+      deck: state.deck,
+      slideIdx: state.slideIdx,
+      beatIdx: state.beatIdx,
+      beatTotal: s.beats.length,
+      ts: Date.now()
+    };
+    [studioFrame, projectFrame].forEach(fr => {
+      try {
+        if (fr && fr.contentWindow) fr.contentWindow.postMessage(msg, "*");
+      } catch (e) {}
+    });
+    if (obsWin && !obsWin.closed) {
+      try { obsWin.postMessage(msg, "*"); } catch (e) {}
+    } else {
+      updateObsStatusUI();
+    }
+    try { if (obsChannel) obsChannel.postMessage(msg); } catch (e) {}
+    try { localStorage.setItem(nsKey("obs_state"), JSON.stringify(msg)); } catch (e) {}
+  }
+
+  function updateObsStatusUI() {
+    const connected = !!(obsWin && !obsWin.closed);
+    const btn = document.getElementById("btnObsOpen");
+    const badge = document.getElementById("obsConnBadge");
+    if (btn) btn.classList.toggle("connected", connected);
+    if (badge) {
+      badge.textContent = connected ? "接続中・連動ON" : "未接続";
+      badge.className = "badge " + (connected ? "badge-blue" : "badge-neutral");
+    }
+  }
+
+  function writeObsWindowContent() {
+    if (!obsWin || obsWin.closed || !manifest) return;
+    const fsSnippet = "<script>window.addEventListener('dblclick',function(){try{if(!document.fullscreenElement){document.documentElement.requestFullscreen();}else{document.exitFullscreen();}}catch(e){}});window.addEventListener('keydown',function(e){if(e.key==='f'||e.key==='F'){try{if(!document.fullscreenElement){document.documentElement.requestFullscreen();}else{document.exitFullscreen();}}catch(err){}}});<\/script>";
+    const safeTitle = escapeHtml(manifest.obsWindowTitle);
+    const deckHtml = (deckHtmlMap[state.deck] || "")
+      .replace(/<title>.*?<\/title>/, "<title>" + safeTitle + "</title>")
+      .replace("</body>", fsSnippet + "</body>");
+    try {
+      obsWin.document.open();
+      obsWin.document.write(deckHtml);
+      obsWin.document.close();
+      setTimeout(() => syncFrames("sync"), 160);
+      setTimeout(() => syncFrames("sync"), 450);
+    } catch (e) {}
+    updateObsStatusUI();
+  }
+
+  function launchObsWindow() {
+    const warn = document.getElementById("obsPopupWarn");
+    try {
+      obsWin = window.open("", "presenter_obs_output", "width=1280,height=720,menubar=no,toolbar=no,location=no,status=no,resizable=yes");
+    } catch (e) {
+      obsWin = null;
+    }
+    if (!obsWin || obsWin.closed) {
+      if (warn) warn.classList.add("show");
+      showToast("別ウィンドウが開けませんでした（下の案内をご確認ください）");
+      updateObsStatusUI();
+      return;
+    }
+    if (warn) warn.classList.remove("show");
+    writeObsWindowContent();
+    showToast(manifest.obsWindowTitle + " ウィンドウを起動しました");
+  }
+
+  function setObsClean(flag) {
+    document.body.classList.toggle("obs-clean", flag);
+    if (flag) {
+      showToast("OBSクリーン投影中（H または Esc でUI復帰）");
+    }
+  }
+
+  function applyThemeAndFont() {
+    document.documentElement.setAttribute("data-theme", state.dark ? "dark" : "light");
+    document.documentElement.style.setProperty("--script-size", state.fontSize + "px");
+    const btnTheme = document.getElementById("btnTheme");
+    if (btnTheme) {
+      btnTheme.textContent = state.dark ? "明転" : "暗転";
+      btnTheme.classList.toggle("active", state.dark);
+    }
+    const btnEdit = document.getElementById("btnEdit");
+    if (btnEdit) {
+      btnEdit.textContent = state.editMode ? "編集終了" : "編集";
+      btnEdit.classList.toggle("active", state.editMode);
+    }
+  }
+
+  function getPartClass(sl, idx) {
+    if (sl.partClass) return sl.partClass;
+    if (sl.isMa) return "p-ma";
+    const ratio = slides.length > 1 ? idx / (slides.length - 1) : 0;
+    if (ratio < 0.25) return "p-intro";
+    if (ratio < 0.65) return "p-do";
+    if (ratio < 0.8) return "p-wave";
+    if (ratio < 0.92) return "p-become";
+    return "p-next";
+  }
+
+  function getBeatTargetSec(slide, beatIdx) {
+    const slideDur = Math.max(1, slide.endSec - slide.startSec);
+    const lens = slide.beats.map(b => Math.max(12, getBeatText(b).replace(/\s+/g, "").length));
+    const totalLen = lens.reduce((a, x) => a + x, 0) || 1;
+    return Math.max(4, Math.round((lens[beatIdx] / totalLen) * slideDur));
+  }
+
+  function renderTimeline() {
+    const bar = document.getElementById("timelineBar");
+    if (!bar || !manifest) return;
+    const TARGET = manifest.targetDurationSec;
+    const playhead = document.getElementById("tlPlayhead");
+    bar.querySelectorAll(".tl-seg").forEach(el => el.remove());
+    slides.forEach((sl, idx) => {
+      const seg = document.createElement("div");
+      const dur = Math.max(1, sl.endSec - sl.startSec);
+      seg.className = "tl-seg " + getPartClass(sl, idx) + (idx === state.slideIdx ? " active-seg" : "");
+      seg.style.width = ((dur / TARGET) * 100) + "%";
+      seg.title = "SLIDE " + String(sl.id).padStart(2, "0") + "：" + sl.title + "（" + dur + "秒）";
+      seg.addEventListener("click", () => {
+        state.slideIdx = idx;
+        state.beatIdx = 0;
+        state.slideElapsed = 0;
+        state.beatElapsed = 0;
+        renderStudio();
+      });
+      bar.insertBefore(seg, playhead);
+    });
+  }
+
+  function updateTimerUI() {
+    if (!manifest) return;
+    const s = slides[state.slideIdx];
+    if (!s) return;
+    const TARGET = manifest.targetDurationSec;
+    const warnAt = TARGET - manifest.warnBeforeSec;
+    const slideDur = Math.max(1, s.endSec - s.startSec);
+    const beatDur = getBeatTargetSec(s, state.beatIdx);
+
+    const disp = document.getElementById("timerDisplay");
+    const rem = document.getElementById("timerRemain");
+    const st = document.getElementById("paceStatus");
+    const playhead = document.getElementById("tlPlayhead");
+    const slideFill = document.getElementById("slidePaceFill");
+    const slideLbl = document.getElementById("slidePaceLabel");
+    const beatHint = document.getElementById("beatPaceHint");
+    const beatBar = document.getElementById("activeBeatBar");
+
+    const secInt = Math.floor(state.timerSec);
+    disp.textContent = fmtSec(secInt);
+    disp.classList.remove("warn", "over");
+    const winTxt = "（目安 " + fmtShort(s.startSec) + "〜" + fmtShort(s.endSec) + "）";
+
+    if (secInt >= TARGET) {
+      disp.classList.add("over");
+      rem.textContent = "超過 +" + fmtSec(secInt - TARGET) + winTxt;
+    } else if (secInt >= warnAt) {
+      disp.classList.add("warn");
+      rem.textContent = "残り " + fmtSec(TARGET - secInt) + winTxt;
+    } else {
+      rem.textContent = "残り " + fmtSec(TARGET - secInt) + winTxt;
+    }
+
+    if (playhead) {
+      playhead.style.left = Math.min(100, (state.timerSec / TARGET) * 100) + "%";
+    }
+
+    const slidePct = Math.min(100, (state.slideElapsed / slideDur) * 100);
+    if (slideFill) {
+      slideFill.style.width = slidePct + "%";
+      slideFill.classList.toggle("over", state.slideElapsed > slideDur);
+      slideFill.classList.toggle("warn", state.slideElapsed <= slideDur && slidePct >= 80);
+    }
+    if (slideLbl) {
+      slideLbl.textContent = "現在スライド：" + fmtSec(state.slideElapsed) + " / 目安 " + fmtSec(slideDur);
+    }
+
+    const beatPct = Math.min(100, (state.beatElapsed / beatDur) * 100);
+    if (beatBar) {
+      beatBar.style.width = beatPct + "%";
+      beatBar.style.opacity = beatPct > 0.2 ? "1" : "0";
+      beatBar.classList.toggle("over", state.beatElapsed > beatDur);
+      beatBar.classList.toggle("warn", state.beatElapsed <= beatDur && beatPct >= 82);
+    }
+    if (beatHint) {
+      if (!state.timerRunning && state.timerSec === 0) {
+        beatHint.textContent = "Tキーで各ステップ目安バーが動きます";
+        beatHint.style.color = "var(--ink-muted)";
+      } else if (state.beatElapsed > beatDur) {
+        beatHint.textContent = "次ステップへ進む目安 →（+" + Math.floor(state.beatElapsed - beatDur) + "秒）";
+        beatHint.style.color = "var(--red)";
+      } else if (beatPct >= 82) {
+        beatHint.textContent = "そろそろ次ステップ（残り " + Math.max(0, Math.ceil(beatDur - state.beatElapsed)) + "秒）";
+        beatHint.style.color = "var(--yellow-ink)";
+      } else {
+        beatHint.textContent = "現ステップ目安 " + Math.floor(state.beatElapsed) + " / " + beatDur + "秒";
+        beatHint.style.color = "var(--blue)";
+      }
+    }
+
+    document.getElementById("btnTimerToggle").textContent = state.timerRunning ? "一時停止 (T)" : "開始 (T)";
+    if (window.PresenterAudio) {
+      // sync rec button UI is updated inside updateAudioDockUI or dedicated helper
+    }
+
+    if (state.timerSec === 0 && !state.timerRunning) {
+      st.textContent = "Tキーまたは開始で全体・スライド・ステップ目安が連動";
+      st.style.color = "var(--ink-sub)";
+    } else if (secInt > TARGET + 15) {
+      st.textContent = "目標時間超過（+" + (secInt - TARGET) + "秒）：結びへ進んでください";
+      st.style.color = "var(--red)";
+    } else if (secInt > s.endSec + 12) {
+      st.textContent = "全体予定より遅れ気味（+" + (secInt - s.endSec) + "秒）";
+      st.style.color = "var(--red)";
+    } else if (secInt < s.startSec - 12) {
+      st.textContent = "全体予定より早め（-" + (s.startSec - secInt) + "秒）";
+      st.style.color = "var(--blue)";
+    } else {
+      st.textContent = "全体ペース順調（目安時間内）";
+      st.style.color = "var(--blue)";
+    }
+  }
+
+  function toggleTimer() {
+    if (state.timerRunning) {
+      clearInterval(timerHandle);
+      timerHandle = null;
+      state.timerRunning = false;
+    } else {
+      clearInterval(timerHandle);
+      state.timerRunning = true;
+      let lastTs = performance.now();
+      timerHandle = setInterval(() => {
+        const now = performance.now();
+        const dt = (now - lastTs) / 1000;
+        lastTs = now;
+        state.timerSec += dt;
+        state.slideElapsed += dt;
+        state.beatElapsed += dt;
+        updateTimerUI();
+      }, 100);
+    }
+    updateTimerUI();
+    if (window.PresenterAudio) window.PresenterAudio.updateAudioDockUI();
+  }
+
+  function resetTimer() {
+    clearInterval(timerHandle);
+    timerHandle = null;
+    state.timerRunning = false;
+    state.timerSec = 0;
+    state.slideElapsed = 0;
+    state.beatElapsed = 0;
+    updateTimerUI();
+    if (window.PresenterAudio) window.PresenterAudio.updateAudioDockUI();
+  }
+
+  function updateReflectBadges() {
+    const openCount = reflections.filter(r => !r.resolved).length;
+    const tabBadge = document.getElementById("refTabBadge");
+    if (tabBadge) {
+      tabBadge.textContent = String(openCount);
+      tabBadge.style.display = openCount > 0 ? "inline-flex" : "none";
+    }
+    const s = slides[state.slideIdx];
+    const lbl = document.getElementById("refTargetLabel");
+    if (lbl && s) {
+      const deckSuffix = manifest && manifest.decks.length > 1 ? "（" + getDeckLabel(state.deck) + "）" : "";
+      lbl.textContent = "リフレクション対象：SLIDE " + String(s.id).padStart(2, "0") + "・Step " + (state.beatIdx + 1) + deckSuffix;
+    }
+  }
+
+  function addReflection(text, catOverride) {
+    const s = slides[state.slideIdx];
+    if (!s) return;
+    const b = s.beats[state.beatIdx];
+    const clean = (text || "").trim();
+    if (!clean) return;
+    const item = {
+      id: "ref_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+      slideId: s.id,
+      slideIdx: state.slideIdx,
+      beatIdx: state.beatIdx,
+      beatLabel: b ? b.label : "",
+      deck: state.deck,
+      cat: catOverride || refState.cat,
+      text: clean,
+      timeSec: state.timerSec > 0 ? Math.floor(state.timerSec) : null,
+      resolved: false,
+      createdAt: Date.now()
+    };
+    reflections.push(item);
+    saveReflections();
+    updateReflectBadges();
+    renderStudio();
+    if (state.tab === "reflect") renderReflectionsView();
+    showToast("SLIDE " + String(s.id).padStart(2, "0") + "・Step " + (state.beatIdx + 1) + " に記録しました");
+  }
+
+  function toggleResolveRef(id) {
+    const it = reflections.find(r => r.id === id);
+    if (!it) return;
+    it.resolved = !it.resolved;
+    saveReflections();
+    updateReflectBadges();
+    renderStudio();
+    if (state.tab === "reflect") renderReflectionsView();
+  }
+
+  function deleteRef(id) {
+    reflections = reflections.filter(r => r.id !== id);
+    saveReflections();
+    updateReflectBadges();
+    renderStudio();
+    if (state.tab === "reflect") renderReflectionsView();
+  }
+
+  function copyReflectionsPrompt() {
+    const open = reflections.filter(r => !r.resolved).sort((a, b) => (a.slideId - b.slideId) || (a.beatIdx - b.beatIdx));
+    if (open.length === 0) {
+      showToast("未解決のリフレクションメモはありません");
+      return;
+    }
+    const deckLabel = manifest && manifest.decks.length > 1 ? "（" + getDeckLabel(state.deck) + "）" : "";
+    const lines = ["【" + (manifest ? manifest.title : "プレゼン") + " 修正リフレクション" + deckLabel + "】"];
+    const audioTakes = window.PresenterAudio ? window.PresenterAudio.audioTakes : new Map();
+    open.forEach(r => {
+      const tStr = r.timeSec !== null ? " (@" + fmtSec(r.timeSec) + ")" : "";
+      const audT = window.PresenterAudio ? audioTakes.get(window.PresenterAudio.audioKey(r.slideId, r.beatIdx)) : null;
+      const durNote = audT ? "（実測 " + window.PresenterAudio.fmtAudioSec(audT.durationSec) + "）" : "";
+      lines.push("- SLIDE " + String(r.slideId).padStart(2, "0") + " / Step " + (r.beatIdx + 1) + " [" + r.cat + "]" + tStr + durNote + "：" + r.text);
+    });
+    const out = lines.join("\n");
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(out).then(() => showToast("未解決メモ " + open.length + "件をコピーしました")).catch(() => fallbackCopy(out));
+    } else {
+      fallbackCopy(out);
+    }
+  }
+
+  function renderStudio() {
+    if (!slides.length) return;
+    const s = slides[state.slideIdx];
+    const dur = Math.max(1, s.endSec - s.startSec);
+
+    document.getElementById("sSlideBadge").textContent = "SLIDE " + String(s.id).padStart(2, "0") + " / " + slides.length;
+    document.getElementById("sStepBadge").textContent = "Step " + (state.beatIdx + 1) + " / " + s.beats.length;
+    document.getElementById("sBlockBadge").textContent = s.block;
+    document.getElementById("sTimeBadge").textContent = fmtShort(s.startSec) + "〜" + fmtShort(s.endSec) + "（" + dur + "秒）";
+    document.getElementById("sSlideTitle").textContent = s.title;
+    document.getElementById("projStatus").textContent =
+      String(s.id).padStart(2, "0") + "/" + slides.length + " ・ Step " + (state.beatIdx + 1) + "/" + s.beats.length;
+
+    // Slide strip
+    const strip = document.getElementById("slideStrip");
+    strip.style.setProperty("--slide-cols", String(Math.min(Math.max(slides.length, 1), 16)));
+    strip.innerHTML = "";
+    const audioTakes = window.PresenterAudio ? window.PresenterAudio.audioTakes : new Map();
+    slides.forEach((sl, idx) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "slide-pill" + (sl.isMa ? " is-ma" : "") + (idx === state.slideIdx ? " active" : "");
+      b.textContent = String(sl.id).padStart(2, "0");
+      b.title = sl.title;
+      const openOnSlide = reflections.filter(r => r.slideId === sl.id && !r.resolved).length;
+      if (openOnSlide > 0) {
+        const dot = document.createElement("span");
+        dot.className = "pill-ref-dot";
+        dot.textContent = String(openOnSlide);
+        b.appendChild(dot);
+      }
+      if (window.PresenterAudio && sl.beats.some((_, bi) => audioTakes.has(window.PresenterAudio.audioKey(sl.id, bi)))) {
+        const adot = document.createElement("span");
+        adot.className = "pill-audio-dot";
+        adot.title = "録音あり";
+        b.appendChild(adot);
+      }
+      b.addEventListener("click", () => {
+        state.slideIdx = idx;
+        state.beatIdx = 0;
+        state.slideElapsed = 0;
+        state.beatElapsed = 0;
+        renderStudio();
+      });
+      strip.appendChild(b);
+    });
+
+    // Step chips
+    const chips = document.getElementById("sStepChips");
+    chips.innerHTML = "";
+    s.beats.forEach((b, idx) => {
+      const c = document.createElement("button");
+      c.type = "button";
+      c.className = "step-chip" + (idx === state.beatIdx ? " current" : idx < state.beatIdx ? " done" : "");
+      c.textContent = (idx + 1) + ". " + b.label;
+      const stepTake = window.PresenterAudio ? audioTakes.get(window.PresenterAudio.audioKey(s.id, idx)) : null;
+      if (stepTake) {
+        const tag = document.createElement("span");
+        tag.className = "step-audio-tag";
+        tag.textContent = "♪" + Math.round(stepTake.durationSec) + "s";
+        c.appendChild(tag);
+      }
+      c.addEventListener("click", () => {
+        state.beatIdx = idx;
+        state.beatElapsed = 0;
+        renderStudio();
+      });
+      chips.appendChild(c);
+    });
+
+    // Quick note box (generic replacement for domain explainer)
+    const kBtn = document.getElementById("btnQuickNoteToggle");
+    const kSlot = document.getElementById("quickNoteSlot");
+    if (manifest && manifest.quickNote) {
+      const showQuick = state.showQuickNote || !!s.showQuickNote;
+      if (kBtn) kBtn.classList.toggle("active", state.showQuickNote);
+      if (showQuick) {
+        kSlot.innerHTML =
+          '<div class="quick-note-box">' +
+            '<b>' + escapeHtml(manifest.quickNote.title) + '</b>：' + escapeHtml(manifest.quickNote.body) +
+          '</div>';
+      } else {
+        kSlot.innerHTML = "";
+      }
+    } else if (kSlot) {
+      kSlot.innerHTML = "";
+    }
+
+    // Beat cards
+    const list = document.getElementById("sBeatList");
+    list.innerHTML = "";
+    let activeEl = null;
+    s.beats.forEach((b, idx) => {
+      const card = document.createElement("div");
+      const toneCls = b.tone ? (b.tone.type === "deep" ? " has-tone-deep" : " has-tone-bright") : "";
+      card.className = "beat-card" + toneCls + (idx === state.beatIdx ? " active" : idx < state.beatIdx ? " past" : "");
+      if (idx === state.beatIdx) activeEl = card;
+      card.addEventListener("click", (e) => {
+        if (e.target.tagName === "TEXTAREA") return;
+        if (state.beatIdx !== idx) {
+          state.beatIdx = idx;
+          renderStudio();
+        }
+      });
+
+      const head = document.createElement("div");
+      head.className = "beat-head";
+      const bDur = getBeatTargetSec(s, idx);
+      const pauseHtml = b.pause ? '<span class="pause-pill">' + escapeHtml(b.pause) + '</span>' : '';
+      const cueHtml = b.cue ? '<span class="beat-cue">' + escapeHtml(b.cue) + '</span>' : '';
+      head.innerHTML =
+        '<span class="beat-tag"><span class="step-num">Step ' + (idx + 1) + '</span>' + escapeHtml(b.label) + '</span>' +
+        '<span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;justify-content:flex-end;">' + pauseHtml + '<span class="beat-sec-pill" data-beat-sec="' + idx + '">目安 ' + bDur + '秒</span>' + cueHtml + '</span>';
+      card.appendChild(head);
+
+      if (b.tone && b.tone.text) {
+        const tb = document.createElement("div");
+        const isDeep = b.tone.type === "deep";
+        tb.className = "tone-banner " + (isDeep ? "tone-deep" : "tone-bright");
+        tb.innerHTML = '<span class="tone-badge-mini">' + (isDeep ? '感情トーン' : '声のトーン') + '</span><span>' + escapeHtml(b.tone.text) + '</span>';
+        card.appendChild(tb);
+      }
+
+      if (state.editMode) {
+        const ta = document.createElement("textarea");
+        ta.className = "beat-editor";
+        ta.value = getBeatText(b);
+        ta.addEventListener("input", () => {
+          setBeatText(b, ta.value);
+          saveEdits();
+        });
+        card.appendChild(ta);
+      } else {
+        const p = document.createElement("div");
+        p.className = "beat-text";
+        p.innerHTML = highlightQuotes(getBeatText(b));
+        card.appendChild(p);
+      }
+      if (idx === state.beatIdx) {
+        const bar = document.createElement("div");
+        bar.className = "beat-pace-bar";
+        bar.id = "activeBeatBar";
+        card.appendChild(bar);
+      }
+      const beatRefs = reflections.filter(r => r.slideId === s.id && r.beatIdx === idx);
+      if (beatRefs.length > 0) {
+        const rList = document.createElement("div");
+        rList.className = "beat-ref-list";
+        beatRefs.forEach(r => {
+          const row = document.createElement("div");
+          row.className = "beat-ref-item" + (r.resolved ? " resolved" : "");
+          const txtWrap = document.createElement("div");
+          txtWrap.innerHTML = '<span class="beat-ref-cat">' + escapeHtml(r.cat) + '</span>' + escapeHtml(r.text);
+          const acts = document.createElement("div");
+          acts.className = "beat-ref-actions";
+          const bOk = document.createElement("button");
+          bOk.type = "button";
+          bOk.className = "beat-ref-act";
+          bOk.textContent = r.resolved ? "戻す" : "✓";
+          bOk.title = r.resolved ? "未解決に戻す" : "解決済みにする";
+          bOk.addEventListener("click", (ev) => { ev.stopPropagation(); toggleResolveRef(r.id); });
+          const bDel = document.createElement("button");
+          bDel.type = "button";
+          bDel.className = "beat-ref-act";
+          bDel.textContent = "×";
+          bDel.title = "メモを削除";
+          bDel.addEventListener("click", (ev) => { ev.stopPropagation(); deleteRef(r.id); });
+          acts.appendChild(bOk);
+          acts.appendChild(bDel);
+          row.appendChild(txtWrap);
+          row.appendChild(acts);
+          rList.appendChild(row);
+        });
+        card.appendChild(rList);
+      }
+      list.appendChild(card);
+    });
+
+    updateReflectBadges();
+    renderTimeline();
+
+    if (activeEl && !state.editMode) {
+      activeEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+
+    const nextSlide = slides[state.slideIdx + 1];
+    if (nextSlide) {
+      document.getElementById("sNextTitle").textContent = "SLIDE " + String(nextSlide.id).padStart(2, "0") + "｜" + nextSlide.title;
+      document.getElementById("sNextLine").textContent = "入り：「" + getBeatText(nextSlide.beats[0]).split("\n")[0] + "」";
+    } else {
+      document.getElementById("sNextTitle").textContent = "発表終了 → 対話Q&Aへ";
+      document.getElementById("sNextLine").textContent = "一礼して拍手を受け、上部の「対話Q&A」タブへ切り替えられます。";
+    }
+
+    if (window.PresenterAudio) {
+      window.PresenterAudio.handleStepChangeWhileRecording();
+      window.PresenterAudio.updateAudioDockUI();
+    }
+    updateTimerUI();
+    syncFrames("sync");
+  }
+
+  function renderFullScript() {
+    if (!manifest) return;
+    const totalChars = slides.reduce((a, s) => a + s.beats.reduce((x, b) => x + getBeatText(b).replace(/\s+/g, "").length, 0), 0);
+    const fullHeading = document.getElementById("fullHeading");
+    if (fullHeading) fullHeading.textContent = "全" + slides.length + "スライド トークスクリプト一覧";
+    document.getElementById("fullMetaSub").textContent =
+      "全" + slides.length + "スライド合計 " + totalChars + "字（ゆったり300字/分目安 約" + (totalChars / 300).toFixed(1) + "分／目標 " + fmtShort(manifest.targetDurationSec) + "）";
+
+    const wrap = document.getElementById("fullScriptContainer");
+    wrap.innerHTML = "";
+    slides.forEach((s, sIdx) => {
+      const card = document.createElement("article");
+      card.className = "card full-slide-card";
+      let html =
+        '<div class="full-slide-head">' +
+          '<div><span class="badge badge-blue" style="margin-right:8px;">SLIDE ' + String(s.id).padStart(2, "0") + '</span><span style="font-size:15.5px;font-weight:800;">' + escapeHtml(s.title) + '</span></div>' +
+          '<span class="badge badge-yellow">' + fmtShort(s.startSec) + '〜' + fmtShort(s.endSec) + '</span>' +
+        '</div>';
+      s.beats.forEach((b, bIdx) => {
+        html +=
+          '<div class="full-beat-row">' +
+            '<div class="full-beat-meta">Step ' + (bIdx + 1) + '：' + escapeHtml(b.label) + (b.cue ? '　｜　' + escapeHtml(b.cue) : '') + '</div>' +
+            '<div class="full-beat-txt">' + highlightQuotes(getBeatText(b)).replace(/\n/g, "<br>") + '</div>' +
+          '</div>';
+      });
+      card.innerHTML = html;
+      card.addEventListener("dblclick", () => {
+        state.slideIdx = sIdx;
+        state.beatIdx = 0;
+        switchTab("studio");
+      });
+      wrap.appendChild(card);
+    });
+  }
+
+  function renderQA() {
+    const wrap = document.getElementById("qaContainer");
+    if (!wrap) return;
+    wrap.innerHTML = "";
+    const items = (manifest && manifest.qa && manifest.qa.items) ? manifest.qa.items : [];
+    if (items.length === 0) {
+      wrap.innerHTML = '<div class="card qa-card" style="text-align:center;color:var(--ink-sub);">登録された Q&amp;A はありません（project.json の qa.items に追加できます）。</div>';
+      return;
+    }
+    const q = state.qaQuery.trim().toLowerCase();
+    const filtered = items.filter(item => {
+      if (!q) return true;
+      return (item.q + " " + item.accept + " " + item.fact + " " + item.think + " " + item.tags.join(" ")).toLowerCase().includes(q);
+    });
+    if (!filtered.length) {
+      wrap.innerHTML = '<div class="card qa-card" style="text-align:center;color:var(--ink-sub);">該当するQ&amp;Aがありません。</div>';
+      return;
+    }
+    filtered.forEach((item, idx) => {
+      const card = document.createElement("article");
+      card.className = "card qa-card";
+      card.innerHTML =
+        '<div class="qa-q"><span class="qa-q-badge">Q' + (idx + 1) + '</span><span>' + escapeHtml(item.q) + '</span></div>' +
+        '<div class="qa-part"><span class="qa-part-label lbl-accept">1. 受け止める</span>' + escapeHtml(item.accept) + '</div>' +
+        '<div class="qa-part"><span class="qa-part-label lbl-fact">2. 具体で返す</span>' + escapeHtml(item.fact) + '</div>' +
+        '<div class="qa-part"><span class="qa-part-label lbl-think">3. 考えを足す</span>' + escapeHtml(item.think) + '</div>';
+      wrap.appendChild(card);
+    });
+  }
+
+  function renderReflectionsView() {
+    if (window.PresenterAudio) window.PresenterAudio.updateRefAudioReviewBar();
+    const wrap = document.getElementById("reflectListContainer");
+    const sum = document.getElementById("refSummaryText");
+    if (!wrap) return;
+    const openCnt = reflections.filter(r => !r.resolved).length;
+    const resCnt = reflections.length - openCnt;
+    if (sum) sum.textContent = "未解決 " + openCnt + "件 / 解決済み " + resCnt + "件（SLIDEボタンで該当箇所へジャンプ）";
+
+    const list = reflections
+      .filter(r => {
+        if (refState.statusFilter === "open" && r.resolved) return false;
+        if (refState.statusFilter === "resolved" && !r.resolved) return false;
+        if (refState.catFilter !== "all" && r.cat !== refState.catFilter) return false;
+        return true;
+      })
+      .sort((a, b) => (a.slideId - b.slideId) || (a.beatIdx - b.beatIdx) || (a.createdAt - b.createdAt));
+
+    wrap.innerHTML = "";
+    if (list.length === 0) {
+      wrap.innerHTML = '<div class="ref-empty">該当するリフレクションメモはありません。<br>発表者UIで練習しながら <strong>Bキー（要確認フラグ）</strong> または <strong>Mキー（メモ入力）</strong> を押すと、該当スライド・ステップに自動で紐づいて記録されます。</div>';
+      return;
+    }
+
+    const audioTakes = window.PresenterAudio ? window.PresenterAudio.audioTakes : new Map();
+    list.forEach(r => {
+      const card = document.createElement("div");
+      card.className = "ref-card" + (r.resolved ? " resolved" : "");
+      const head = document.createElement("div");
+      head.className = "ref-card-head";
+
+      const left = document.createElement("div");
+      left.style.display = "flex";
+      left.style.alignItems = "center";
+      left.style.gap = "7px";
+      left.style.flexWrap = "wrap";
+
+      const jumpBtn = document.createElement("button");
+      jumpBtn.type = "button";
+      jumpBtn.className = "ref-jump-btn";
+      jumpBtn.textContent = "SLIDE " + String(r.slideId).padStart(2, "0") + " / Step " + (r.beatIdx + 1) + " へ移動";
+      jumpBtn.addEventListener("click", () => {
+        const sIdx = Math.max(0, Math.min(slides.length - 1, r.slideId - 1));
+        const bIdx = Math.max(0, Math.min(slides[sIdx].beats.length - 1, r.beatIdx));
+        state.slideIdx = sIdx;
+        state.beatIdx = bIdx;
+        state.slideElapsed = 0;
+        state.beatElapsed = 0;
+        switchTab("studio");
+      });
+      left.appendChild(jumpBtn);
+
+      const catEl = document.createElement("span");
+      catEl.className = "beat-ref-cat";
+      catEl.textContent = r.cat;
+      left.appendChild(catEl);
+
+      const cardAudioKey = window.PresenterAudio ? window.PresenterAudio.audioKey(r.slideId, r.beatIdx) : "";
+      const cardTake = cardAudioKey ? audioTakes.get(cardAudioKey) : null;
+      if (cardTake && window.PresenterAudio) {
+        const playInline = document.createElement("button");
+        playInline.type = "button";
+        const isPlayingThis = window.PresenterAudio.partAudioPlayer && !window.PresenterAudio.partAudioPlayer.paused &&
+          false;
+        playInline.className = "aud-btn play-btn";
+        playInline.textContent = "▶ 録音再生 (" + window.PresenterAudio.fmtAudioSec(cardTake.durationSec) + ")";
+        playInline.addEventListener("click", () => {
+          window.PresenterAudio.playTakeByKey(cardAudioKey);
+          renderReflectionsView();
+        });
+        left.appendChild(playInline);
+      }
+
+      if (r.timeSec !== null) {
+        const tm = document.createElement("span");
+        tm.style.fontSize = "11.5px";
+        tm.style.color = "var(--ink-muted)";
+        tm.textContent = "@" + fmtSec(r.timeSec);
+        left.appendChild(tm);
+      }
+
+      const right = document.createElement("div");
+      right.className = "beat-ref-actions";
+
+      const resBtn = document.createElement("button");
+      resBtn.type = "button";
+      resBtn.className = "beat-ref-act";
+      resBtn.textContent = r.resolved ? "未解決に戻す" : "✓ 解決済み";
+      resBtn.addEventListener("click", () => toggleResolveRef(r.id));
+      right.appendChild(resBtn);
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "beat-ref-act";
+      delBtn.textContent = "削除";
+      delBtn.addEventListener("click", () => deleteRef(r.id));
+      right.appendChild(delBtn);
+
+      head.appendChild(left);
+      head.appendChild(right);
+      card.appendChild(head);
+
+      const body = document.createElement("div");
+      body.style.fontSize = "14px";
+      body.style.fontWeight = "600";
+      body.style.lineHeight = "1.6";
+      body.textContent = r.text;
+      card.appendChild(body);
+
+      if (r.beatLabel) {
+        const meta = document.createElement("div");
+        meta.style.fontSize = "11.5px";
+        meta.style.color = "var(--ink-muted)";
+        const dkTxt = manifest && manifest.decks.length > 1 ? "（" + getDeckLabel(r.deck) + "）" : "";
+        meta.textContent = "ステップ：" + r.beatLabel + dkTxt;
+        card.appendChild(meta);
+      }
+      wrap.appendChild(card);
+    });
+  }
+
+  function syncTopbarHeight() {
+    const tb = document.querySelector(".topbar");
+    if (!tb) return;
+    const h = Math.ceil(tb.getBoundingClientRect().height);
+    if (h > 0) document.documentElement.style.setProperty("--topbar-h", h + "px");
+  }
+
+  function switchTab(tab) {
+    state.tab = tab;
+    document.querySelectorAll("[data-tab]").forEach(btn => btn.classList.toggle("active", btn.dataset.tab === tab));
+    document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+    document.getElementById("view-" + tab).classList.add("active");
+    syncTopbarHeight();
+    if (tab === "full") renderFullScript();
+    if (tab === "qa") renderQA();
+    if (tab === "reflect") renderReflectionsView();
+    if (tab === "studio" || tab === "project") {
+      renderStudio();
+      setTimeout(() => syncFrames("sync"), 60);
+    }
+  }
+
+  function stepNext() {
+    const s = slides[state.slideIdx];
+    if (!s) return;
+    if (state.beatIdx < s.beats.length - 1) {
+      state.beatIdx++;
+      state.beatElapsed = 0;
+      renderStudio();
+    } else if (state.slideIdx < slides.length - 1) {
+      state.slideIdx++;
+      state.beatIdx = 0;
+      state.slideElapsed = 0;
+      state.beatElapsed = 0;
+      renderStudio();
+    } else {
+      showToast("最終ステップです（対話Q&Aタブへ切替可能）");
+    }
+  }
+
+  function stepPrev() {
+    if (state.beatIdx > 0) {
+      state.beatIdx--;
+      state.beatElapsed = 0;
+      renderStudio();
+    } else if (state.slideIdx > 0) {
+      state.slideIdx--;
+      state.beatIdx = slides[state.slideIdx].beats.length - 1;
+      state.slideElapsed = 0;
+      state.beatElapsed = 0;
+      renderStudio();
+    }
+  }
+
+  function slideNext() {
+    if (state.slideIdx < slides.length - 1) {
+      state.slideIdx++;
+      state.beatIdx = 0;
+      state.slideElapsed = 0;
+      state.beatElapsed = 0;
+      renderStudio();
+    } else {
+      switchTab("qa");
+    }
+  }
+
+  function slidePrev() {
+    if (state.slideIdx > 0) {
+      state.slideIdx--;
+      state.beatIdx = 0;
+      state.slideElapsed = 0;
+      state.beatElapsed = 0;
+      renderStudio();
+    }
+  }
+
+  function copyFullText() {
+    const lines = [];
+    slides.forEach(s => {
+      lines.push("【Slide " + String(s.id).padStart(2, "0") + "】" + s.title + "（" + fmtShort(s.startSec) + "〜" + fmtShort(s.endSec) + "）");
+      s.beats.forEach((b, i) => { lines.push("[Step " + (i + 1) + "：" + b.label + "]"); lines.push(getBeatText(b)); });
+      lines.push("");
+    });
+    const text = lines.join("\n");
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => showToast("台本全文をコピーしました")).catch(() => fallbackCopy(text));
+    } else {
+      fallbackCopy(text);
+    }
+  }
+
+  function fallbackCopy(text) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); showToast("台本全文をコピーしました"); } catch (e) {}
+    document.body.removeChild(ta);
+  }
+
+  // 5-Point Accessible Modal Helpers
+  function openModal(modalEl, triggerEl) {
+    if (!modalEl) return;
+    lastTriggerEl = triggerEl || document.activeElement;
+    activeModal = modalEl;
+    modalEl.classList.add("open");
+    document.body.classList.add("modal-open");
+    const firstFocusable = modalEl.querySelector("button, input, [href], [tabindex]:not([tabindex='-1'])");
+    if (firstFocusable) firstFocusable.focus();
+  }
+
+  function closeActiveModal() {
+    if (!activeModal) return;
+    activeModal.classList.remove("open");
+    document.body.classList.remove("modal-open");
+    const prevTrigger = lastTriggerEl;
+    activeModal = null;
+    lastTriggerEl = null;
+    if (prevTrigger && typeof prevTrigger.focus === "function") {
+      prevTrigger.focus();
+    }
+  }
+
+  function handleModalFocusTrap(e) {
+    if (!activeModal || e.key !== "Tab") return;
+    const focusables = Array.from(activeModal.querySelectorAll("button:not(:disabled), input:not(:disabled), [href], [tabindex]:not([tabindex='-1'])"));
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
+  // Project Loader UI Helpers
+  function setProjectModalError(msg) {
+    const el = document.getElementById("projectLoadError");
+    if (!el) return;
+    if (!msg) {
+      el.textContent = "";
+      el.classList.remove("show");
+    } else {
+      el.textContent = msg;
+      el.classList.add("show");
+    }
+  }
+
+  async function tryLoadUrlAndActivate(url, closeModalOnSuccess = true) {
+    setProjectModalError("");
+    try {
+      const loaded = await window.PresenterProjectLoader.loadFromUrl(url);
+      applyLoadedProject(loaded);
+      try {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.set("project", url);
+        window.history.replaceState({}, "", nextUrl.toString());
+      } catch (e) {}
+      if (closeModalOnSuccess) closeActiveModal();
+      showToast("案件を読み込みました：" + loaded.manifest.title);
+    } catch (err) {
+      setProjectModalError(err && err.message ? err.message : "読込中にエラーが発生しました。");
+    }
+  }
+
+  async function tryLoadFilesAndActivate(fileList) {
+    setProjectModalError("");
+    try {
+      const loaded = await window.PresenterProjectLoader.loadFromFileList(fileList);
+      applyLoadedProject(loaded);
+      closeActiveModal();
+      showToast("ローカル案件を読み込みました：" + loaded.manifest.title);
+    } catch (err) {
+      setProjectModalError(err && err.message ? err.message : "ファイル読込中にエラーが発生しました。");
+    }
+  }
+
+  function checkObsReceiverMode() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("mode") !== "obs") return false;
+      if (manifest) document.title = manifest.obsWindowTitle;
+      switchTab("project");
+      setObsClean(true);
+      const applyIncoming = (d) => {
+        if (!d || typeof d !== "object") return;
+        if (d.deck && manifest && manifest.decks.some(dk => dk.id === d.deck) && d.deck !== state.deck) {
+          state.deck = d.deck;
+          mountDecks();
+        }
+        if (typeof d.slideIdx === "number") state.slideIdx = d.slideIdx;
+        if (typeof d.beatIdx === "number") state.beatIdx = d.beatIdx;
+        try {
+          if (projectFrame && projectFrame.contentWindow) projectFrame.contentWindow.postMessage(d, "*");
+        } catch (err) {}
+      };
+      if (obsChannel) obsChannel.onmessage = (ev) => applyIncoming(ev.data);
+      window.addEventListener("storage", (ev) => {
+        if (ev.key === nsKey("obs_state") && ev.newValue) {
+          try { applyIncoming(JSON.parse(ev.newValue)); } catch (err) {}
+        }
+      });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function bindAllEvents() {
+    studioFrame.addEventListener("load", () => syncFrames("sync"));
+    projectFrame.addEventListener("load", () => syncFrames("sync"));
+    window.addEventListener("message", (e) => {
+      if (e.data && e.data.type === "deck-ready") syncFrames("sync");
+    });
+
+    document.querySelectorAll("[data-tab]").forEach(btn => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
+
+    document.getElementById("btnNextStep").addEventListener("click", stepNext);
+    document.getElementById("btnPrevStep").addEventListener("click", stepPrev);
+    document.getElementById("btnNextSlide").addEventListener("click", slideNext);
+    document.getElementById("btnPrevSlide").addEventListener("click", slidePrev);
+    document.getElementById("btnJumpNext").addEventListener("click", slideNext);
+
+    document.getElementById("btnProjPrev").addEventListener("click", stepPrev);
+    document.getElementById("btnProjNext").addEventListener("click", stepNext);
+    document.getElementById("btnProjExit").addEventListener("click", () => switchTab("studio"));
+
+    document.getElementById("btnCompleteSlide").addEventListener("click", () => {
+      if (!slides[state.slideIdx]) return;
+      state.beatIdx = slides[state.slideIdx].beats.length - 1;
+      renderStudio();
+      syncFrames("complete");
+    });
+    document.getElementById("btnReplaySlide").addEventListener("click", () => {
+      state.beatIdx = 0;
+      renderStudio();
+      syncFrames("replay");
+    });
+
+    document.getElementById("btnTimerToggle").addEventListener("click", toggleTimer);
+    document.getElementById("btnTimerRecSync").addEventListener("click", () => {
+      if (window.PresenterAudio) window.PresenterAudio.toggleTimerAndRecording();
+    });
+    document.getElementById("btnTimerReset").addEventListener("click", resetTimer);
+    document.getElementById("btnQuickNoteToggle").addEventListener("click", () => {
+      state.showQuickNote = !state.showQuickNote;
+      renderStudio();
+    });
+
+    document.getElementById("btnFontUp").addEventListener("click", () => { state.fontSize = Math.min(28, state.fontSize + 2); applyThemeAndFont(); savePrefs(); });
+    document.getElementById("btnFontDown").addEventListener("click", () => { state.fontSize = Math.max(14, state.fontSize - 2); applyThemeAndFont(); savePrefs(); });
+    document.getElementById("btnTheme").addEventListener("click", () => { state.dark = !state.dark; applyThemeAndFont(); savePrefs(); });
+    document.getElementById("btnEdit").addEventListener("click", () => {
+      state.editMode = !state.editMode;
+      applyThemeAndFont();
+      renderStudio();
+      showToast(state.editMode ? "編集モード：台本を直接書き換えられます" : "編集内容を保存しました");
+    });
+
+    document.getElementById("btnCopyAll").addEventListener("click", copyFullText);
+    document.getElementById("btnPrintFull").addEventListener("click", () => window.print());
+
+    const btnResetEdits = document.getElementById("btnResetEdits");
+    btnResetEdits.addEventListener("click", () => {
+      if (!resetArmed) {
+        resetArmed = true;
+        btnResetEdits.textContent = "本当に初期化？（もう一度クリック）";
+        btnResetEdits.classList.add("btn-danger-outline");
+        clearTimeout(resetArmTimer);
+        resetArmTimer = setTimeout(() => {
+          resetArmed = false;
+          btnResetEdits.textContent = "編集を初期化";
+          btnResetEdits.classList.remove("btn-danger-outline");
+        }, 4000);
+        return;
+      }
+      resetArmed = false;
+      clearTimeout(resetArmTimer);
+      btnResetEdits.textContent = "編集を初期化";
+      btnResetEdits.classList.remove("btn-danger-outline");
+      slides = JSON.parse(JSON.stringify(defaultSlides));
+      try { localStorage.removeItem(nsKey("edits")); } catch (e) {}
+      renderFullScript();
+      renderStudio();
+      showToast("台本を初期状態に戻しました");
+    });
+
+    document.getElementById("qaSearch").addEventListener("input", (e) => { state.qaQuery = e.target.value; renderQA(); });
+
+    // Reflection bindings
+    document.getElementById("btnAddRef").addEventListener("click", () => {
+      const inp = document.getElementById("refInput");
+      if (!inp) return;
+      addReflection(inp.value);
+      inp.value = "";
+    });
+    document.getElementById("refInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const inp = document.getElementById("refInput");
+        addReflection(inp.value);
+        inp.value = "";
+      } else if (e.key === "Escape") {
+        e.target.blur();
+      }
+    });
+    document.getElementById("btnQuickFlag").addEventListener("click", () => {
+      addReflection("要確認（言い回し・間・配置をチェック）", "要確認フラグ");
+    });
+    document.getElementById("btnDockCopy").addEventListener("click", copyReflectionsPrompt);
+    document.getElementById("btnOpenReflectTab").addEventListener("click", () => switchTab("reflect"));
+    document.getElementById("btnCopyReflections").addEventListener("click", copyReflectionsPrompt);
+    document.getElementById("btnClearResolved").addEventListener("click", () => {
+      const before = reflections.length;
+      reflections = reflections.filter(r => !r.resolved);
+      saveReflections();
+      updateReflectBadges();
+      renderStudio();
+      renderReflectionsView();
+      showToast("解決済みメモ " + (before - reflections.length) + "件を削除しました");
+    });
+    document.querySelectorAll("[data-ref-status]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        refState.statusFilter = btn.dataset.refStatus;
+        document.querySelectorAll("[data-ref-status]").forEach(b => b.classList.toggle("active", b === btn));
+        renderReflectionsView();
+      });
+    });
+    document.querySelectorAll("[data-ref-fcat]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        refState.catFilter = btn.dataset.refFcat;
+        document.querySelectorAll("[data-ref-fcat]").forEach(b => b.classList.toggle("active", b === btn));
+        renderReflectionsView();
+      });
+    });
+
+    // OBS Modal bindings
+    const obsModal = document.getElementById("obsModal");
+    document.getElementById("btnObsOpen").addEventListener("click", (e) => {
+      updateObsStatusUI();
+      openModal(obsModal, e.currentTarget);
+    });
+    document.getElementById("btnObsClose").addEventListener("click", closeActiveModal);
+    obsModal.addEventListener("click", (e) => { if (e.target === obsModal) closeActiveModal(); });
+    document.getElementById("btnLaunchObsWin").addEventListener("click", launchObsWindow);
+    document.getElementById("btnResyncObs").addEventListener("click", () => {
+      if (obsWin && !obsWin.closed) {
+        syncFrames("sync");
+        showToast("OBS出力ウィンドウを再同期しました");
+      } else {
+        launchObsWindow();
+      }
+    });
+    document.getElementById("btnProjClean").addEventListener("click", () => setObsClean(true));
+    document.getElementById("btnEnterObsClean").addEventListener("click", () => {
+      closeActiveModal();
+      switchTab("project");
+      setObsClean(true);
+    });
+
+    // Project Switcher Modal bindings
+    const projectModal = document.getElementById("projectModal");
+    document.getElementById("btnProjectOpen").addEventListener("click", (e) => {
+      setProjectModalError("");
+      openModal(projectModal, e.currentTarget);
+    });
+    document.getElementById("btnProjectClose").addEventListener("click", closeActiveModal);
+    projectModal.addEventListener("click", (e) => { if (e.target === projectModal) closeActiveModal(); });
+
+    document.getElementById("btnPickFolder").addEventListener("click", () => {
+      document.getElementById("projectFolderInput").click();
+    });
+    document.getElementById("projectFolderInput").addEventListener("change", (e) => {
+      if (e.target.files && e.target.files.length > 0) tryLoadFilesAndActivate(e.target.files);
+      e.target.value = "";
+    });
+
+    document.getElementById("btnPickBundle").addEventListener("click", () => {
+      document.getElementById("projectBundleInput").click();
+    });
+    document.getElementById("projectBundleInput").addEventListener("change", (e) => {
+      if (e.target.files && e.target.files.length > 0) tryLoadFilesAndActivate(e.target.files);
+      e.target.value = "";
+    });
+
+    const dropZone = document.getElementById("projectDropZone");
+    dropZone.addEventListener("dragover", (e) => { e.preventDefault(); dropZone.classList.add("drag-over"); });
+    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("drag-over"));
+    dropZone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropZone.classList.remove("drag-over");
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        tryLoadFilesAndActivate(e.dataTransfer.files);
+      }
+    });
+
+    document.getElementById("projectUrlForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const val = document.getElementById("projectUrlInput").value.trim();
+      if (!val) {
+        setProjectModalError("project.json の相対パスまたはURLを入力してください。");
+        return;
+      }
+      tryLoadUrlAndActivate(val, true);
+    });
+    document.getElementById("btnLoadDemoSample").addEventListener("click", () => {
+      tryLoadUrlAndActivate(DEFAULT_MANIFEST_URL, true);
+    });
+    document.getElementById("btnExportBundle").addEventListener("click", () => {
+      if (!manifest) return;
+      const jsonText = window.PresenterProjectLoader.buildPortableBundle(manifest, deckHtmlMap);
+      const blob = new Blob([jsonText], { type: "application/json" });
+      window.PresenterAudio.triggerBlobDownload(blob, manifest.exportPrefix + ".bundle.json");
+      showToast(manifest.exportPrefix + ".bundle.json を書き出しました");
+    });
+
+    // Global Keyboard shortcuts
+    document.addEventListener("keydown", (e) => {
+      if (activeModal) {
+        handleModalFocusTrap(e);
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeActiveModal();
+        }
+        return;
+      }
+      const tag = (e.target && e.target.tagName) || "";
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+
+      if (e.key === "ArrowRight" || e.key === " ") {
+        if (state.tab === "studio" || state.tab === "project") { e.preventDefault(); stepNext(); }
+      } else if (e.key === "ArrowLeft") {
+        if (state.tab === "studio" || state.tab === "project") { e.preventDefault(); stepPrev(); }
+      } else if (e.key === "PageDown") {
+        if (state.tab === "studio" || state.tab === "project") { e.preventDefault(); slideNext(); }
+      } else if (e.key === "PageUp") {
+        if (state.tab === "studio" || state.tab === "project") { e.preventDefault(); slidePrev(); }
+      } else if (e.key === "t" || e.key === "T") {
+        e.preventDefault(); toggleTimer();
+      } else if (e.key === "d" || e.key === "D") {
+        e.preventDefault(); state.dark = !state.dark; applyThemeAndFont(); savePrefs();
+      } else if (e.key === "e" || e.key === "E") {
+        if (state.tab === "studio" || state.tab === "project") {
+          state.beatIdx = slides[state.slideIdx].beats.length - 1;
+          renderStudio();
+          syncFrames("complete");
+        }
+      } else if (e.key === "r" || e.key === "R") {
+        if (state.tab === "studio" || state.tab === "project") {
+          state.beatIdx = 0;
+          renderStudio();
+          syncFrames("replay");
+        }
+      } else if (e.key === "f" || e.key === "F") {
+        e.preventDefault();
+        switchTab(state.tab === "project" ? "studio" : "project");
+      } else if (e.key === "h" || e.key === "H") {
+        if (state.tab === "project") {
+          e.preventDefault();
+          setObsClean(!document.body.classList.contains("obs-clean"));
+        }
+      } else if ((e.key === "s" || e.key === "S") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (state.tab === "studio") { e.preventDefault(); window.PresenterAudio.toggleTimerAndRecording(); }
+      } else if (e.key === "v" || e.key === "V") {
+        if (state.tab === "studio") { e.preventDefault(); window.PresenterAudio.toggleMicRecording(); }
+      } else if (e.key === "p" || e.key === "P") {
+        if (state.tab === "studio") { e.preventDefault(); window.PresenterAudio.togglePlayCurrentPart(); }
+      } else if (e.key === "b" || e.key === "B") {
+        if (state.tab === "studio" || state.tab === "project") {
+          e.preventDefault();
+          addReflection("要確認（言い回し・間・配置をチェック）", "要確認フラグ");
+        }
+      } else if (e.key === "m" || e.key === "M") {
+        if (state.tab === "studio") {
+          e.preventDefault();
+          const inp = document.getElementById("refInput");
+          if (inp) inp.focus();
+        }
+      } else if (e.key === "Escape") {
+        if (document.body.classList.contains("obs-clean")) {
+          setObsClean(false);
+        } else if (state.tab === "project") {
+          switchTab("studio");
+        }
+      }
+    });
+
+    syncTopbarHeight();
+    window.addEventListener("resize", syncTopbarHeight);
+    if (typeof ResizeObserver !== "undefined") {
+      const tbEl = document.querySelector(".topbar");
+      if (tbEl) new ResizeObserver(syncTopbarHeight).observe(tbEl);
+    }
+  }
+
+  async function bootstrap() {
+    if (window.PresenterAudio) {
+      window.PresenterAudio.init({
+        getAudioDbName: () => nsKey("audio"),
+        getLegacyAudioDbName: () => getLegacyKey("audio"),
+        getExportPrefix: () => manifest ? manifest.exportPrefix : "presentation",
+        getProjectTitle: () => manifest ? manifest.title : "プレゼン",
+        getCurrentSlide: () => slides[state.slideIdx],
+        getSlides: () => slides,
+        getState: () => state,
+        getReflections: () => reflections,
+        getBeatText,
+        getBeatTargetSec,
+        showToast,
+        toggleTimer,
+        updateTimerUI,
+        focusSlideBeat: (slideId, beatIdx, switchToStudio = false) => {
+          const sIdx = slides.findIndex(sl => sl.id === slideId);
+          if (sIdx !== -1) {
+            state.slideIdx = sIdx;
+            state.beatIdx = Math.max(0, Math.min(slides[sIdx].beats.length - 1, beatIdx));
+            state.slideElapsed = 0;
+            state.beatElapsed = 0;
+            if (switchToStudio) switchTab("studio");
+            else renderStudio();
+          }
+        },
+        onAudioChanged: () => {
+          renderStudio();
+          if (state.tab === "reflect") renderReflectionsView();
+        }
+      });
+    }
+
+    bindAllEvents();
+    updateObsStatusUI();
+
+    const params = new URLSearchParams(window.location.search);
+    const requestedProject = params.get("project") || DEFAULT_MANIFEST_URL;
+    try {
+      const loaded = await window.PresenterProjectLoader.loadFromUrl(requestedProject);
+      applyLoadedProject(loaded);
+      checkObsReceiverMode();
+    } catch (err) {
+      // Fallback gracefully if ?project= failed (e.g., opened via file:// or missing file)
+      if (requestedProject !== DEFAULT_MANIFEST_URL) {
+        showToast("指定案件の読込に失敗したため「案件を開く」から読み込んでください");
+      }
+      openModal(document.getElementById("projectModal"));
+      setProjectModalError(
+        (err && err.message ? err.message + " " : "") +
+        "ローカルファイル直開き（file://）の場合は「フォルダを選択」または「バンドルJSONを選択」から非公開案件を読み込めます。"
+      );
+    }
+  }
+
+  bootstrap();
+})();
