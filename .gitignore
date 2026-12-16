@@ -5,6 +5,7 @@ private/*
 # Local-only overrides & exported practice archives
 *.local.json
 *.bundle.json
+*.presenter.json
 exports/
 
 # OS / Editor files
