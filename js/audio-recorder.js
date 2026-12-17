@@ -780,7 +780,7 @@
     return (c ^ 0xFFFFFFFF) >>> 0;
   }
 
-  function buildZipBlob(entries) {
+  function buildZipBlob(entries, mimeType) {
     const enc = new TextEncoder();
     const localParts = [];
     const centralParts = [];
@@ -850,7 +850,7 @@
     ev.setUint32(16, offset, true);
     ev.setUint16(20, 0, true);
 
-    return new Blob([...localParts, ...centralParts, new Uint8Array(eocd)], { type: "application/zip" });
+    return new Blob([...localParts, ...centralParts, new Uint8Array(eocd)], { type: mimeType || "application/zip" });
   }
 
   function buildFullScriptExportText() {
@@ -1197,6 +1197,7 @@
     handleStepChangeWhileRecording,
     updateAudioDockUI,
     updateRefAudioReviewBar,
+    buildZipBlob,
     triggerBlobDownload
   };
 })(window);

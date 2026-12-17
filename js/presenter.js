@@ -1659,6 +1659,68 @@
     });
     document.getElementById("btnSaveProject").addEventListener("click", saveCurrentPresenterFile);
     document.getElementById("btnModalSaveFile").addEventListener("click", saveCurrentPresenterFile);
+
+    // Export Modal (PDF / PPTX) bindings
+    const exportModal = document.getElementById("exportModal");
+    function setExportError(msg, targetErrId) {
+      const el = document.getElementById(targetErrId || "exportModalError");
+      if (!el) return;
+      el.textContent = msg || "";
+      el.classList.toggle("visible", Boolean(msg));
+    }
+    function updateExportTargetInfo() {
+      const infoEl = document.getElementById("exportTargetInfo");
+      if (!infoEl) return;
+      const deckObj = manifest && Array.isArray(manifest.decks) ? manifest.decks.find(d => d.id === state.deck) : null;
+      const deckLabel = deckObj ? deckObj.label : "標準版";
+      infoEl.textContent = `出力対象：${manifest ? manifest.title : "現在の発表"}（${deckLabel}・全${slides.length}枚）※モーション無し・発表者台本は含みません`;
+    }
+    async function runDeckExport(format, triggerBtn, errorElId) {
+      setExportError("", errorElId);
+      if (!window.PresenterExporter) {
+        setExportError("書き出しモジュールが読み込まれていません。", errorElId);
+        return;
+      }
+      const rawHtml = deckHtmlMap[state.deck];
+      if (!rawHtml) {
+        setExportError("出力対象のスライドHTMLが見つかりません。", errorElId);
+        return;
+      }
+      const origTxt = triggerBtn ? triggerBtn.textContent : "";
+      if (triggerBtn) {
+        triggerBtn.disabled = true;
+        triggerBtn.textContent = format === "pptx" ? "PPTX生成中…" : "PDF準備中…";
+      }
+      try {
+        if (format === "pdf") {
+          const res = await window.PresenterExporter.exportSlidePdf(rawHtml, manifest ? manifest.exportPrefix : "slides");
+          showToast(`PDF印刷プレビューを開きました（${res.slidesCount}枚・送信先で「PDFに保存」を選択）`);
+        } else {
+          const deckSuffix = (manifest && Array.isArray(manifest.decks) && manifest.decks.length > 1) ? ("_" + state.deck) : "";
+          const prefix = (manifest ? manifest.exportPrefix : "presentation") + deckSuffix;
+          const res = await window.PresenterExporter.exportPptx(rawHtml, prefix);
+          showToast(`${res.filename} をダウンロードしました（${res.slidesCount}枚）`);
+        }
+      } catch (err) {
+        setExportError(err && err.message ? err.message : "書き出し中にエラーが発生しました。", errorElId);
+      } finally {
+        if (triggerBtn) {
+          triggerBtn.disabled = false;
+          triggerBtn.textContent = origTxt;
+        }
+      }
+    }
+    document.getElementById("btnExportOpen").addEventListener("click", (e) => {
+      setExportError("");
+      updateExportTargetInfo();
+      openModal(exportModal, e.currentTarget);
+    });
+    document.getElementById("btnExportClose").addEventListener("click", closeActiveModal);
+    exportModal.addEventListener("click", (e) => { if (e.target === exportModal) closeActiveModal(); });
+    document.getElementById("btnExportSlidePdf").addEventListener("click", (e) => runDeckExport("pdf", e.currentTarget, "exportModalError"));
+    document.getElementById("btnExportPptx").addEventListener("click", (e) => runDeckExport("pptx", e.currentTarget, "exportModalError"));
+    document.getElementById("btnModalExportPdf").addEventListener("click", (e) => runDeckExport("pdf", e.currentTarget, "projectLoadError"));
+    document.getElementById("btnModalExportPptx").addEventListener("click", (e) => runDeckExport("pptx", e.currentTarget, "projectLoadError"));
     document.getElementById("btnProjectClose").addEventListener("click", closeActiveModal);
     projectModal.addEventListener("click", (e) => { if (e.target === projectModal) closeActiveModal(); });
 

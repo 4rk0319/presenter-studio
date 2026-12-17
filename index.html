@@ -25,6 +25,7 @@
   <div class="tools">
     <button class="tool-btn primary-cta" id="btnProjectOpen" type="button" title="AIや画像から新しい発表をつくる／ファイルを開く">＋ つくる・開く</button>
     <button class="tool-btn" id="btnSaveProject" type="button" title="編集した台本とスライドを1つのファイルに保存">この発表を保存</button>
+    <button class="tool-btn" id="btnExportOpen" type="button" title="スライドをPDFやPowerPoint(.pptx)に書き出し">PDF / PPTX</button>
     <div class="seg-group" id="deckSwitchGroup" aria-label="資料バージョン切替" style="display:none;"></div>
     <button class="tool-btn" id="btnFontDown" type="button" title="台本文字を小さく">A-</button>
     <button class="tool-btn" id="btnFontUp" type="button" title="台本文字を大きく">A+</button>
@@ -387,6 +388,8 @@
         <p id="currentProjectSourceLabel">未読込</p>
         <div class="btn-group" style="margin-top:8px;">
           <button class="btn-primary" id="btnModalSaveFile" type="button">この発表をファイル保存 (.presenter.json)</button>
+          <button class="btn-secondary" id="btnModalExportPdf" type="button">PDF保存 (16:9)</button>
+          <button class="btn-secondary" id="btnModalExportPptx" type="button">PPTX書き出し (.pptx)</button>
           <button class="btn-secondary" id="btnLoadDemoSample" type="button">サンプル発表を見る</button>
         </div>
       </div>
@@ -470,13 +473,46 @@
   </div>
 </div>
 
+<!-- EXPORT MODAL (PDF / PPTX) -->
+<div class="modal-backdrop" id="exportModal" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
+  <div class="modal-box">
+    <div class="modal-head">
+      <div class="modal-title" id="exportModalTitle">スライド汎用書き出し（PDF / PPTX）</div>
+      <button class="tool-btn" id="btnExportClose" type="button">閉じる</button>
+    </div>
+
+    <p id="exportTargetInfo" style="font-size:12.5px;color:var(--ink-sub);margin-bottom:10px;">
+      モーションを含まない最終表示状態（スライドのみ・発表者台本なし）で書き出します。
+    </p>
+
+    <div class="obs-section">
+      <h3><span>1. スライドPDF保存（16:9 見た目そのまま・推奨）</span></h3>
+      <p>図解・SVG・日本語フォントを崩さず、1スライド1ページの横向き16:9レイアウトで印刷プレビューを開きます（送信先に「PDFに保存」を選択してください）。</p>
+      <div class="btn-group" style="margin-top:10px;">
+        <button class="btn-primary" id="btnExportSlidePdf" type="button">スライドPDFを保存 (印刷画面)</button>
+      </div>
+    </div>
+
+    <div class="obs-section" style="margin-bottom:0;">
+      <h3><span>2. PowerPoint書き出し（.pptx・編集可能テキスト）</span></h3>
+      <p>PowerPoint や Google スライドで後から文字を編集できる `.pptx` ファイルを直接生成します（複雑なSVG図解は画像として配置します）。</p>
+      <div class="btn-group" style="margin-top:10px;">
+        <button class="btn-primary" id="btnExportPptx" type="button">PowerPoint (.pptx) をダウンロード</button>
+      </div>
+    </div>
+
+    <div class="inline-error" id="exportModalError" role="alert"></div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
-<script src="js/project-loader.js?v=20261216e"></script>
-<script src="js/project-store.js?v=20261216e"></script>
-<script src="js/ai-deck-builder.js?v=20261216e"></script>
-<script src="js/image-deck-builder.js?v=20261216e"></script>
-<script src="js/audio-recorder.js?v=20261216e"></script>
-<script src="js/presenter.js?v=20261216e"></script>
+<script src="js/project-loader.js?v=20261217a"></script>
+<script src="js/project-store.js?v=20261217a"></script>
+<script src="js/ai-deck-builder.js?v=20261217a"></script>
+<script src="js/image-deck-builder.js?v=20261217a"></script>
+<script src="js/audio-recorder.js?v=20261217a"></script>
+<script src="js/deck-exporter.js?v=20261217a"></script>
+<script src="js/presenter.js?v=20261217a"></script>
 </body>
 </html>
