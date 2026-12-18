@@ -15,6 +15,7 @@
 
   const state = {
     tab: "studio",
+    stageMode: "practice",
     deck: "",
     slideIdx: 0,
     beatIdx: 0,
@@ -152,6 +153,7 @@
         const p = JSON.parse(rawPrefs);
         if (typeof p.dark === "boolean") state.dark = p.dark;
         if (typeof p.fontSize === "number") state.fontSize = Math.min(28, Math.max(14, p.fontSize));
+        if (p.stageMode === "practice" || p.stageMode === "live") state.stageMode = p.stageMode;
         if (p.deck && manifest && manifest.decks.some(d => d.id === p.deck)) state.deck = p.deck;
       }
     } catch (e) {}
@@ -162,6 +164,7 @@
       localStorage.setItem(nsKey("prefs"), JSON.stringify({
         dark: state.dark,
         fontSize: state.fontSize,
+        stageMode: state.stageMode,
         deck: state.deck
       }));
     } catch (e) {}
@@ -371,6 +374,7 @@
     loadSavedEdits();
     loadReflections();
     applyManifestToShell();
+    applyStageMode();
     applyThemeAndFont();
     mountDecks();
 
@@ -503,6 +507,27 @@
     }
   }
 
+  function applyStageMode() {
+    const isLive = state.stageMode === "live";
+    document.body.classList.toggle("stage-live", isLive);
+    document.querySelectorAll("[data-stage-mode]").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.stageMode === state.stageMode);
+    });
+    if (isLive && state.editMode) {
+      state.editMode = false;
+      applyThemeAndFont();
+      renderStudio();
+    }
+    syncTopbarHeight();
+  }
+
+  function setStageMode(mode) {
+    state.stageMode = mode === "live" ? "live" : "practice";
+    savePrefs();
+    applyStageMode();
+    showToast(state.stageMode === "live" ? "本番モード：台本とタイマーに集中します" : "練習モード：録音・メモを表示します");
+  }
+
   function applyThemeAndFont() {
     document.documentElement.setAttribute("data-theme", state.dark ? "dark" : "light");
     document.documentElement.style.setProperty("--script-size", state.fontSize + "px");
@@ -534,6 +559,48 @@
     const lens = slide.beats.map(b => Math.max(12, getBeatText(b).replace(/\s+/g, "").length));
     const totalLen = lens.reduce((a, x) => a + x, 0) || 1;
     return Math.max(4, Math.round((lens[beatIdx] / totalLen) * slideDur));
+  }
+
+  function calcScriptPaceInfo(slide) {
+    const CHARS_PER_SEC = 5; // 300 chars/min standard Japanese speaking speed
+    const chars = slide.beats.reduce((sum, b) => sum + getBeatText(b).replace(/\s+/g, "").length, 0);
+    const estSec = chars > 0 ? Math.max(1, Math.round(chars / CHARS_PER_SEC)) : 0;
+    const slideDur = Math.max(1, slide.endSec - slide.startSec);
+    const overSec = estSec - slideDur;
+    const isOver = estSec > Math.round(slideDur * 1.15) && overSec >= 5;
+    return { chars, estSec, slideDur, overSec, isOver };
+  }
+
+  function updateScriptPaceMeta(slide) {
+    const el = document.getElementById("scriptPaceMeta");
+    if (!el || !slide) return;
+    const info = calcScriptPaceInfo(slide);
+    el.classList.toggle("over", info.isOver);
+    if (info.chars === 0) {
+      el.textContent = "台本文字数：0字（設定目安 " + fmtSec(info.slideDur) + "）";
+    } else if (info.isOver) {
+      el.textContent = "▲ 台本尺オーバー注意：推定 " + fmtSec(info.estSec) + "（" + info.chars + "字・300字/分基準） / 設定目安 " + fmtSec(info.slideDur) + "（約" + info.overSec + "秒超過）";
+    } else {
+      el.textContent = "台本目安：推定 " + fmtSec(info.estSec) + "（" + info.chars + "字・300字/分基準）";
+    }
+  }
+
+  function buildSlideNotesList() {
+    return slides.map(s => {
+      const lines = [];
+      if (s.purpose) lines.push("【ねらい】" + s.purpose);
+      s.beats.forEach((b, idx) => {
+        const hdr = `[Step ${idx + 1}: ${b.label || ""}]` + (b.cue ? ` (${b.cue})` : "") + (b.pause ? ` [${b.pause}]` : "");
+        lines.push(hdr);
+        const txt = getBeatText(b).trim();
+        if (txt) lines.push(txt);
+      });
+      if (manifest && manifest.quickNote && s.showQuickNote) {
+        lines.push("");
+        lines.push(`【${manifest.quickNote.title}】${manifest.quickNote.body}`);
+      }
+      return lines.join("\n");
+    });
   }
 
   function renderTimeline() {
@@ -635,20 +702,28 @@
     }
 
     if (state.timerSec === 0 && !state.timerRunning) {
-      st.textContent = "Tキーまたは開始で全体・スライド・ステップ目安が連動";
-      st.style.color = "var(--ink-sub)";
-    } else if (secInt > TARGET + 15) {
-      st.textContent = "目標時間超過（+" + (secInt - TARGET) + "秒）：結びへ進んでください";
-      st.style.color = "var(--red)";
-    } else if (secInt > s.endSec + 12) {
-      st.textContent = "全体予定より遅れ気味（+" + (secInt - s.endSec) + "秒）";
-      st.style.color = "var(--red)";
-    } else if (secInt < s.startSec - 12) {
-      st.textContent = "全体予定より早め（-" + (s.startSec - secInt) + "秒）";
-      st.style.color = "var(--blue)";
+      document.body.classList.remove("timer-edge-warn", "timer-edge-over");
+      st.innerHTML = '<span class="pace-tag ok">待機中</span><span>Tキーまたは開始で全体・スライド・ステップ目安が連動</span>';
+      return;
+    }
+
+    const isOverTotal = secInt >= TARGET;
+    const isWarnTotal = !isOverTotal && secInt >= warnAt;
+    document.body.classList.toggle("timer-edge-over", isOverTotal);
+    document.body.classList.toggle("timer-edge-warn", isWarnTotal);
+
+    if (secInt > TARGET + 15) {
+      st.innerHTML = '<span class="pace-tag over">! 目標超過 +' + fmtSec(secInt - TARGET) + '</span><span>結びへ進んでください</span>';
+    } else if (secInt >= TARGET) {
+      st.innerHTML = '<span class="pace-tag over">! 目標時間到達 +' + fmtSec(secInt - TARGET) + '</span><span>まとめに入ってください</span>';
+    } else if (secInt > s.endSec + 10) {
+      st.innerHTML = '<span class="pace-tag over">▲ +' + fmtSec(secInt - s.endSec) + ' 押し</span><span>全体予定より遅れ気味</span>';
+    } else if (secInt < s.startSec - 10) {
+      st.innerHTML = '<span class="pace-tag ahead">▼ -' + fmtSec(s.startSec - secInt) + ' 巻き</span><span>全体予定より早め</span>';
+    } else if (isWarnTotal) {
+      st.innerHTML = '<span class="pace-tag warn">! 残り ' + fmtSec(TARGET - secInt) + '</span><span>終盤です・予定ペース内</span>';
     } else {
-      st.textContent = "全体ペース順調（目安時間内）";
-      st.style.color = "var(--blue)";
+      st.innerHTML = '<span class="pace-tag ok">● 順調</span><span>目安ペース内（' + fmtShort(s.startSec) + '〜' + fmtShort(s.endSec) + '）</span>';
     }
   }
 
@@ -899,6 +974,7 @@
         ta.addEventListener("input", () => {
           setBeatText(b, ta.value);
           saveEdits();
+          updateScriptPaceMeta(s);
         });
         card.appendChild(ta);
       } else {
@@ -967,6 +1043,7 @@
       window.PresenterAudio.handleStepChangeWhileRecording();
       window.PresenterAudio.updateAudioDockUI();
     }
+    updateScriptPaceMeta(s);
     updateTimerUI();
     syncFrames("sync");
   }
@@ -984,10 +1061,14 @@
     slides.forEach((s, sIdx) => {
       const card = document.createElement("article");
       card.className = "card full-slide-card";
+      const paceInfo = calcScriptPaceInfo(s);
+      const paceBadge = paceInfo.isOver
+        ? '<span class="pace-tag over" title="300字/分基準で設定時間を超過">▲ 推定 ' + fmtSec(paceInfo.estSec) + ' / 目安 ' + fmtSec(paceInfo.slideDur) + '</span>'
+        : '<span class="badge badge-neutral">推定 ' + fmtSec(paceInfo.estSec) + '（' + paceInfo.chars + '字）</span>';
       let html =
         '<div class="full-slide-head">' +
           '<div><span class="badge badge-blue" style="margin-right:8px;">SLIDE ' + String(s.id).padStart(2, "0") + '</span><span style="font-size:15.5px;font-weight:800;">' + escapeHtml(s.title) + '</span></div>' +
-          '<span class="badge badge-yellow">' + fmtShort(s.startSec) + '〜' + fmtShort(s.endSec) + '</span>' +
+          '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' + paceBadge + '<span class="badge badge-yellow">' + fmtShort(s.startSec) + '〜' + fmtShort(s.endSec) + '</span></div>' +
         '</div>';
       s.beats.forEach((b, bIdx) => {
         html +=
@@ -1504,6 +1585,31 @@
     });
 
     document.querySelectorAll("[data-tab]").forEach(btn => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
+    document.querySelectorAll("[data-stage-mode]").forEach(btn => {
+      btn.addEventListener("click", () => setStageMode(btn.dataset.stageMode));
+    });
+
+    const audioMoreBtn = document.getElementById("btnAudioMore");
+    const audioMoreMenu = document.getElementById("audioMoreMenu");
+    if (audioMoreBtn && audioMoreMenu) {
+      const closeAudioMore = () => {
+        audioMoreMenu.classList.remove("open");
+        audioMoreBtn.setAttribute("aria-expanded", "false");
+      };
+      audioMoreBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const nextOpen = !audioMoreMenu.classList.contains("open");
+        audioMoreMenu.classList.toggle("open", nextOpen);
+        audioMoreBtn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+      });
+      audioMoreMenu.addEventListener("click", () => closeAudioMore());
+      document.addEventListener("click", (e) => {
+        if (!audioMoreMenu.contains(e.target) && e.target !== audioMoreBtn) closeAudioMore();
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && audioMoreMenu.classList.contains("open")) closeAudioMore();
+      });
+    }
 
     document.getElementById("btnNextStep").addEventListener("click", stepNext);
     document.getElementById("btnPrevStep").addEventListener("click", stepPrev);
@@ -1541,11 +1647,23 @@
     document.getElementById("btnFontDown").addEventListener("click", () => { state.fontSize = Math.max(14, state.fontSize - 2); applyThemeAndFont(); savePrefs(); });
     document.getElementById("btnTheme").addEventListener("click", () => { state.dark = !state.dark; applyThemeAndFont(); savePrefs(); });
     document.getElementById("btnEdit").addEventListener("click", () => {
+      if (state.stageMode === "live") {
+        setStageMode("practice");
+      }
       state.editMode = !state.editMode;
       applyThemeAndFont();
       renderStudio();
       showToast(state.editMode ? "編集モード：台本を直接書き換えられます" : "編集内容を保存しました");
     });
+
+    const shortcutModal = document.getElementById("shortcutModal");
+    const btnShortcutOpen = document.getElementById("btnShortcutOpen");
+    const btnShortcutClose = document.getElementById("btnShortcutClose");
+    if (shortcutModal && btnShortcutOpen) {
+      btnShortcutOpen.addEventListener("click", (e) => openModal(shortcutModal, e.currentTarget));
+      if (btnShortcutClose) btnShortcutClose.addEventListener("click", closeActiveModal);
+      shortcutModal.addEventListener("click", (e) => { if (e.target === shortcutModal) closeActiveModal(); });
+    }
 
     document.getElementById("btnCopyAll").addEventListener("click", copyFullText);
     document.getElementById("btnPrintFull").addEventListener("click", () => window.print());
@@ -1698,8 +1816,9 @@
         } else {
           const deckSuffix = (manifest && Array.isArray(manifest.decks) && manifest.decks.length > 1) ? ("_" + state.deck) : "";
           const prefix = (manifest ? manifest.exportPrefix : "presentation") + deckSuffix;
-          const res = await window.PresenterExporter.exportPptx(rawHtml, prefix);
-          showToast(`${res.filename} をダウンロードしました（${res.slidesCount}枚）`);
+          const notesList = buildSlideNotesList();
+          const res = await window.PresenterExporter.exportPptx(rawHtml, prefix, notesList);
+          showToast(`${res.filename} をダウンロードしました（${res.slidesCount}枚・発表者ノート付き）`);
         }
       } catch (err) {
         setExportError(err && err.message ? err.message : "書き出し中にエラーが発生しました。", errorElId);
@@ -1827,6 +1946,14 @@
       }
     });
 
+    const byokModelSel = document.getElementById("byokModelSelect");
+    const byokCustomWrap = document.getElementById("byokCustomModelWrap");
+    if (byokModelSel && byokCustomWrap) {
+      byokModelSel.addEventListener("change", () => {
+        byokCustomWrap.style.display = byokModelSel.value === "custom" ? "flex" : "none";
+      });
+    }
+
     document.getElementById("btnGeminiDirectGenerate").addEventListener("click", async () => {
       setProjectModalError("");
       const btn = document.getElementById("btnGeminiDirectGenerate");
@@ -1834,7 +1961,10 @@
       try {
         const form = readAiFormInputs();
         const apiKey = document.getElementById("byokKeyInput").value.trim();
-        const model = document.getElementById("byokModelSelect").value;
+        const selVal = document.getElementById("byokModelSelect").value;
+        const customModel = (document.getElementById("byokCustomModelInput")?.value || "").trim();
+        const model = selVal === "custom" ? customModel : selVal;
+        if (!model) throw new Error("カスタムモデルIDを入力してください。");
         const promptText = window.PresenterAiBuilder.buildAiPrompt(form);
         btn.disabled = true;
         btn.textContent = "生成中…（10〜20秒ほどお待ちください）";
@@ -1851,7 +1981,51 @@
       }
     });
 
-    // Image Slides Builder bindings
+    // Image / PDF Slides Builder bindings
+    function setPdfProgress(msg) {
+      const el = document.getElementById("pdfProgressNote");
+      if (!el) return;
+      el.textContent = msg || "";
+      el.classList.toggle("visible", Boolean(msg));
+    }
+
+    let pdfImporting = false;
+    async function addPdfFile(file) {
+      if (pdfImporting || !file) return;
+      setProjectModalError("");
+      if (!window.PresenterPdfImporter) {
+        setProjectModalError("PDF取り込みモジュールが読み込まれていません。");
+        return;
+      }
+      const btnPdf = document.getElementById("btnPickPdf");
+      const btnImg = document.getElementById("btnPickImages");
+      pdfImporting = true;
+      if (btnPdf) btnPdf.disabled = true;
+      if (btnImg) btnImg.disabled = true;
+      try {
+        const curBytes = imageItems.reduce((a, x) => a + (x.size || 0), 0);
+        const res = await window.PresenterPdfImporter.pdfFileToImageItems(file, {
+          currentCount: imageItems.length,
+          currentBytes: curBytes,
+          onProgress: (_done, _total, msg) => setPdfProgress(msg)
+        });
+        imageItems = imageItems.concat(res.items);
+        const titleInp = document.getElementById("imgDeckTitleInput");
+        if (titleInp && !titleInp.value.trim() && res.baseTitle) {
+          titleInp.value = res.baseTitle;
+        }
+        renderImageDeckList();
+        showToast(`PDFから ${res.items.length} 枚のスライドを取り込みました`);
+      } catch (err) {
+        setProjectModalError(err && err.message ? err.message : "PDFの取り込みに失敗しました。");
+      } finally {
+        pdfImporting = false;
+        setPdfProgress("");
+        if (btnPdf) btnPdf.disabled = false;
+        if (btnImg) btnImg.disabled = false;
+      }
+    }
+
     async function addImageFiles(fileList) {
       setProjectModalError("");
       try {
@@ -1868,6 +2042,16 @@
       }
     }
 
+    const btnPickPdf = document.getElementById("btnPickPdf");
+    const pdfFileInput = document.getElementById("pdfFileInput");
+    if (btnPickPdf && pdfFileInput) {
+      btnPickPdf.addEventListener("click", () => pdfFileInput.click());
+      pdfFileInput.addEventListener("change", (e) => {
+        if (e.target.files && e.target.files.length > 0) addPdfFile(e.target.files[0]);
+        e.target.value = "";
+      });
+    }
+
     document.getElementById("btnPickImages").addEventListener("click", () => {
       document.getElementById("imgFilesInput").click();
     });
@@ -1878,11 +2062,15 @@
     const imgDropZone = document.getElementById("imgDropZone");
     imgDropZone.addEventListener("dragover", (e) => { e.preventDefault(); imgDropZone.classList.add("drag-over"); });
     imgDropZone.addEventListener("dragleave", () => imgDropZone.classList.remove("drag-over"));
-    imgDropZone.addEventListener("drop", (e) => {
+    imgDropZone.addEventListener("drop", async (e) => {
       e.preventDefault();
       imgDropZone.classList.remove("drag-over");
       if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-        addImageFiles(e.dataTransfer.files);
+        const files = Array.from(e.dataTransfer.files);
+        const pdfFiles = files.filter(f => f.type === "application/pdf" || /\.pdf$/i.test(f.name || ""));
+        const imgFiles = files.filter(f => !(f.type === "application/pdf" || /\.pdf$/i.test(f.name || "")));
+        if (pdfFiles.length > 0) await addPdfFile(pdfFiles[0]);
+        if (imgFiles.length > 0) await addImageFiles(imgFiles);
       }
     });
     document.getElementById("btnClearImages").addEventListener("click", () => {
@@ -1972,6 +2160,15 @@
         e.preventDefault(); toggleTimer();
       } else if (e.key === "d" || e.key === "D") {
         e.preventDefault(); state.dark = !state.dark; applyThemeAndFont(); savePrefs();
+      } else if (e.key === "l" || e.key === "L") {
+        if (state.tab === "studio") {
+          e.preventDefault();
+          setStageMode(state.stageMode === "live" ? "practice" : "live");
+        }
+      } else if (e.key === "?" || (e.key === "/" && e.shiftKey)) {
+        e.preventDefault();
+        const sm = document.getElementById("shortcutModal");
+        if (sm) openModal(sm, document.getElementById("btnShortcutOpen"));
       } else if (e.key === "e" || e.key === "E") {
         if (state.tab === "studio" || state.tab === "project") {
           state.beatIdx = slides[state.slideIdx].beats.length - 1;

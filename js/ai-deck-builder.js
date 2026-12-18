@@ -431,17 +431,51 @@ ${memoLines}
 ${JSON.stringify({ slides: compactSlides }, null, 2)}`;
   }
 
+  function repairJsonTrailingCommas(str) {
+    let out = "";
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < str.length; i++) {
+      const ch = str[i];
+      if (inString) {
+        out += ch;
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === "\"") inString = false;
+        continue;
+      }
+      if (ch === "\"") {
+        inString = true;
+        out += ch;
+        continue;
+      }
+      if (ch === ",") {
+        let j = i + 1;
+        while (j < str.length && /\s/.test(str[j])) j++;
+        if (j < str.length && (str[j] === "}" || str[j] === "]")) {
+          continue; // drop trailing comma safely outside strings
+        }
+      }
+      out += ch;
+    }
+    return out;
+  }
+
   function extractJsonString(rawText) {
-    const text = String(rawText || "").trim();
+    const text = String(rawText || "").replace(/^\uFEFF/, "").replace(/[\u200B-\u200D]/g, "").trim();
     if (!text) throw new Error("AIの出力テキストが空です。");
-    const fenceMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    const candidate = fenceMatch ? fenceMatch[1].trim() : text;
+    const fenceMatches = Array.from(text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi));
+    let candidate = text;
+    if (fenceMatches.length > 0) {
+      const jsonBlock = fenceMatches.find(m => m[1] && m[1].includes("{"));
+      candidate = (jsonBlock ? jsonBlock[1] : fenceMatches[0][1]).trim();
+    }
     const firstBrace = candidate.indexOf("{");
     const lastBrace = candidate.lastIndexOf("}");
     if (firstBrace === -1 || lastBrace <= firstBrace) {
       throw new Error("JSONの `{ ... }` 形式が見つかりませんでした。AIの出力全体をコピーして貼り付けてください。");
     }
-    return candidate.slice(firstBrace, lastBrace + 1);
+    return repairJsonTrailingCommas(candidate.slice(firstBrace, lastBrace + 1));
   }
 
   function normalizeAiData(rawObj) {
@@ -525,7 +559,24 @@ ${JSON.stringify({ slides: compactSlides }, null, 2)}`;
 
   function parseAiJson(rawText) {
     const jsonStr = extractJsonString(rawText);
-    const parsed = JSON.parse(jsonStr);
+    let parsed;
+    try {
+      parsed = JSON.parse(jsonStr);
+    } catch (err) {
+      const msg = String(err && err.message ? err.message : "");
+      const posMatch = msg.match(/position\s+(\d+)/i);
+      let locHint = "";
+      if (posMatch) {
+        const pos = Math.max(0, Math.min(jsonStr.length, parseInt(posMatch[1], 10)));
+        const prefix = jsonStr.slice(0, pos);
+        const lines = prefix.split("\n");
+        const lineNo = lines.length;
+        const colNo = lines[lines.length - 1].length + 1;
+        const snippet = jsonStr.slice(Math.max(0, pos - 24), Math.min(jsonStr.length, pos + 24)).replace(/\s+/g, " ");
+        locHint = `（${lineNo}行目 ${colNo}文字目付近: "${snippet}"）`;
+      }
+      throw new Error(`AI出力のJSON構文を解析できませんでした${locHint}。前後の文や途切れた箇所がないか確認してください。`);
+    }
     return normalizeAiData(parsed);
   }
 

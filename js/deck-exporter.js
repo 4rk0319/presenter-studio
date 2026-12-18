@@ -406,16 +406,27 @@
     }).join("");
   }
 
-  function buildPptxEntriesFromMeasuredSlides(measuredSlides) {
+  function buildNotesParagraphsXml(noteText) {
+    const lines = String(noteText || "").replace(/\r\n?/g, "\n").split("\n");
+    return lines.map(line => {
+      if (!line) return `<a:p><a:endParaRPr lang="ja-JP" dirty="0"/></a:p>`;
+      return `<a:p><a:r><a:rPr lang="ja-JP" altLang="en-US" dirty="0"/><a:t>${escapeXml(line)}</a:t></a:r><a:endParaRPr lang="ja-JP" dirty="0"/></a:p>`;
+    }).join("");
+  }
+
+  function buildPptxEntriesFromMeasuredSlides(measuredSlides, notesList) {
     const mediaFiles = [];
     let mediaCounter = 0;
 
     const slideXmlEntries = [];
     const slideRelEntries = [];
+    const notesXmlEntries = [];
+    const notesRelEntries = [];
     const contentTypesSlideOverrides = [];
     const presSlideListXml = [];
     const presRelListXml = [];
     const usedExtensions = new Set();
+    const safeNotes = Array.isArray(notesList) ? notesList : [];
 
     measuredSlides.forEach((sl, sIdx) => {
       const slideNum = sIdx + 1;
@@ -476,6 +487,43 @@
   </p:cSld>
   <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
 </p:sld>`;
+
+      const noteText = typeof safeNotes[sIdx] === "string" ? safeNotes[sIdx].trim() : "";
+      if (noteText) {
+        const notesRid = `rId${relIdNum++}`;
+        slideRels.push(`<Relationship Id="${notesRid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide${slideNum}.xml"/>`);
+        const notesParas = buildNotesParagraphsXml(noteText);
+        const notesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld>
+    <p:spTree>
+      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+      <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr>
+        <p:spPr/>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+        <p:spPr/>
+        <p:txBody>
+          <a:bodyPr/>
+          <a:lstStyle/>
+          ${notesParas}
+        </p:txBody>
+      </p:sp>
+    </p:spTree>
+  </p:cSld>
+  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
+</p:notes>`;
+        const notesRelXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="../slides/slide${slideNum}.xml"/>
+</Relationships>`;
+        notesXmlEntries.push({ name: `ppt/notesSlides/notesSlide${slideNum}.xml`, bytes: notesXml });
+        notesRelEntries.push({ name: `ppt/notesSlides/_rels/notesSlide${slideNum}.xml.rels`, bytes: notesRelXml });
+        contentTypesSlideOverrides.push(`<Override PartName="/ppt/notesSlides/notesSlide${slideNum}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>`);
+      }
 
       const slideRelXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -579,18 +627,20 @@
       { name: "ppt/theme/theme1.xml", bytes: themeXml },
       ...slideXmlEntries,
       ...slideRelEntries,
+      ...notesXmlEntries,
+      ...notesRelEntries,
       ...mediaFiles
     ];
   }
 
-  async function exportPptx(rawHtml, fileBaseName) {
+  async function exportPptx(rawHtml, fileBaseName, notesList) {
     if (!rawHtml) throw new Error("スライドデータが読み込まれていません。");
     if (!global.PresenterAudio || typeof global.PresenterAudio.buildZipBlob !== "function") {
       throw new Error("ZIP生成モジュールが利用できません。");
     }
 
     const measuredSlides = await renderSlidesForImagePptx(rawHtml);
-    const entries = buildPptxEntriesFromMeasuredSlides(measuredSlides);
+    const entries = buildPptxEntriesFromMeasuredSlides(measuredSlides, notesList);
     const pptxBlob = global.PresenterAudio.buildZipBlob(
       entries,
       "application/vnd.openxmlformats-officedocument.presentationml.presentation"
