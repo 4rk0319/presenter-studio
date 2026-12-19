@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>プレゼン資料＋発表者UI</title>
-<link rel="stylesheet" href="css/presenter.css?v=20261218a">
+<link rel="stylesheet" href="css/presenter.css?v=20261219a">
 </head>
 <body>
 
@@ -29,12 +29,14 @@
     <div class="seg-group" id="stageModeGroup" role="group" aria-label="表示密度モード">
       <button class="seg-btn active" data-stage-mode="practice" type="button" title="録音・リフレクションを表示して練習する">練習</button>
       <button class="seg-btn" data-stage-mode="live" type="button" title="タイマー・台本・次スライドのみに集中し誤操作を防ぐ (L)">本番</button>
+      <button class="seg-btn" data-stage-mode="prompter" type="button" title="Webカメラ直下に現在ステップの台本だけを大きく横長表示 (L)">目線</button>
     </div>
     <div class="seg-group" id="deckSwitchGroup" aria-label="資料バージョン切替" style="display:none;"></div>
     <button class="tool-btn" id="btnFontDown" type="button" title="台本文字を小さく">A-</button>
     <button class="tool-btn" id="btnFontUp" type="button" title="台本文字を大きく">A+</button>
     <button class="tool-btn" id="btnEdit" type="button" title="台本を直接編集">編集</button>
     <button class="tool-btn obs-btn" id="btnObsOpen" type="button" title="OBS録画用スライド出力・設定"><span class="obs-dot"></span>OBS録画</button>
+    <button class="tool-btn" id="btnDialogSummaryToggle" type="button" title="対話用サマリー画面を投影側へ表示/非表示 (G)">対話画面</button>
     <button class="tool-btn" id="btnTheme" type="button" title="話す側UIを暗転 (D)">暗転</button>
     <button class="tool-btn" id="btnShortcutOpen" type="button" title="キーボードショートカット一覧 (?)" aria-label="キーボードショートカット一覧">?</button>
   </div>
@@ -42,6 +44,24 @@
 
 <!-- VIEW 1: COMBINED STUDIO (SLIDES + SPEAKER UI) -->
 <main id="view-studio" class="view active">
+  <!-- CAMERA-GAZE TELEPROMPTER BAR (shown only in prompter mode) -->
+  <section class="prompter-bar" id="prompterBar" aria-label="カメラ目線プロンプター">
+    <div class="prompter-top-meta">
+      <div class="btn-group">
+        <span class="badge badge-blue" id="prompterSlideBadge">SLIDE 01 / Step 1</span>
+        <span class="badge badge-yellow" id="prompterTimerBadge">00:00</span>
+        <span class="pace-tag ok" id="prompterPaceTag">待機中</span>
+      </div>
+      <div class="btn-group">
+        <button class="tool-btn" id="btnPrompterPrev" type="button">← 前</button>
+        <button class="tool-btn primary-cta" id="btnPrompterNext" type="button">次へ →</button>
+        <button class="tool-btn" id="btnPrompterExit" type="button">通常表示へ</button>
+      </div>
+    </div>
+    <div class="prompter-script-text" id="prompterScriptText"></div>
+    <div class="prompter-next-hint" id="prompterNextHint"></div>
+  </section>
+
   <div class="studio-layout">
     <!-- LEFT: LIVE SLIDE STAGE -->
     <section class="stage-pane">
@@ -60,6 +80,7 @@
 
         <div class="slide-frame-wrap">
           <iframe id="studioFrame" class="slide-frame" sandbox="allow-scripts" title="プレゼンテーションスライド"></iframe>
+          <div class="dialog-summary-overlay" id="studioDialogOverlay" aria-hidden="true"></div>
         </div>
 
         <div class="transport-bar">
@@ -90,6 +111,17 @@
     <aside class="speaker-pane">
       <div class="card timer-strip">
         <div style="flex:1;min-width:180px;">
+          <div class="timer-phase-bar">
+            <div class="seg-group timer-phase-switch" role="group" aria-label="タイマー段階">
+              <button class="seg-btn active" id="btnPhasePresent" data-timer-phase="present" type="button">発表</button>
+              <button class="seg-btn" id="btnPhaseDialog" data-timer-phase="dialog" type="button">対話</button>
+            </div>
+            <div class="dialog-dur-presets" id="dialogDurRow" style="display:none;">
+              <button type="button" class="preset-chip" data-dialog-sec="300">5分</button>
+              <button type="button" class="preset-chip active" data-dialog-sec="600">10分</button>
+              <button type="button" class="preset-chip" data-dialog-sec="900">15分</button>
+            </div>
+          </div>
           <div class="timer-left">
             <span class="timer-val" id="timerDisplay">00:00</span>
             <span class="timer-meta" id="timerRemain">残り 00:00</span>
@@ -146,6 +178,9 @@
             <div class="audio-more-wrap" id="audioMoreWrap">
               <button type="button" class="aud-btn" id="btnAudioMore" aria-haspopup="true" aria-expanded="false" aria-controls="audioMoreMenu" title="音声ファイルの読込・書き出し・削除">音声管理・書き出し ▾</button>
               <div class="audio-more-menu" id="audioMoreMenu" role="menu">
+                <button type="button" class="aud-btn" id="btnAudioPrerollToggle" role="menuitem" title="録音開始前に直前ステップの末尾2秒を再生して声の繋がりを揃える">プリロール2秒: OFF</button>
+                <button type="button" class="aud-btn" id="btnAudioNormalizeToggle" role="menuitem" title="通しWAV書き出し時にパートごとの音量を均一化">音量揃え: ON</button>
+                <hr class="audio-menu-sep" />
                 <button type="button" class="aud-btn" id="btnAudioUpload" role="menuitem" title="音声ファイル(.mp3/.wav/.m4a等)をこのパートに配置">音声ファイル読込</button>
                 <button type="button" class="aud-btn" id="btnAudioExportPart" role="menuitem" style="display:none;" title="このパートの録音をWAV形式で書き出し">↓ このパートをWAV保存</button>
                 <button type="button" class="aud-btn" id="btnAudioExportAll" role="menuitem" disabled title="録音済みの全パートを1本のWAVファイルに結合して書き出し">↓ 通しWAVを書き出し</button>
@@ -189,6 +224,7 @@
   <div class="project-wrap">
     <div class="project-stage">
       <iframe id="projectFrame" class="slide-frame" sandbox="allow-scripts" title="投影用スライド"></iframe>
+      <div class="dialog-summary-overlay" id="projectDialogOverlay" aria-hidden="true"></div>
     </div>
   </div>
   <div class="project-float">
@@ -559,7 +595,8 @@
       <div class="shortcut-group">
         <h3>画面・表示モード</h3>
         <ul class="shortcut-list">
-          <li><span>練習 / 本番モード切替</span><kbd class="kbd">L</kbd></li>
+          <li><span>練習 / 本番 / 目線モード切替</span><kbd class="kbd">L</kbd></li>
+          <li><span>対話サマリー画面の編集・切替</span><kbd class="kbd">G</kbd></li>
           <li><span>投影のみモード切替</span><kbd class="kbd">F</kbd></li>
           <li><span>話す側UIの暗転 / 明転</span><kbd class="kbd">D</kbd></li>
           <li><span>OBSクリーン投影切替（投影中）</span><kbd class="kbd">H</kbd></li>
@@ -571,16 +608,45 @@
   </div>
 </div>
 
+<!-- DIALOG SUMMARY OVERLAY MODAL -->
+<div class="modal-backdrop" id="dialogSummaryModal" role="dialog" aria-modal="true" aria-labelledby="dialogSummaryModalTitle">
+  <div class="modal-box">
+    <div class="modal-head">
+      <div class="modal-title" id="dialogSummaryModalTitle">対話用サマリー画面（投影・OBS連動）</div>
+      <button class="tool-btn" id="btnDialogSummaryClose" type="button">閉じる</button>
+    </div>
+    <p style="font-size:12.5px;color:var(--ink-sub);margin-bottom:10px;">発表後の対話タイムで最後のスライドの代わりに投影・OBS出力へ重ねて表示します。このブラウザに自動保存されます。</p>
+    <form id="dialogSummaryForm">
+      <div class="form-field">
+        <label class="field-label" for="dsThemeInput">プロジェクトの問い・テーマ</label>
+        <input type="text" id="dsThemeInput" class="field-input" maxlength="160" placeholder="例：情報共有のムダをなくし、誰でもすぐ動ける仕組みは作れるか？" />
+      </div>
+      <div class="form-field">
+        <label class="field-label" for="dsChallengeInput">今の課題・迷っていること</label>
+        <textarea id="dsChallengeInput" class="field-textarea" maxlength="400" style="min-height:74px;" placeholder="例：続けるための運用ルールと、初めて使う人への説明の短さの両立"></textarea>
+      </div>
+      <div class="form-field">
+        <label class="field-label" for="dsAskInput">聞きたいこと・相談したいこと</label>
+        <textarea id="dsAskInput" class="field-textarea" maxlength="400" style="min-height:74px;" placeholder="例：似た取り組みでうまくいった工夫や、最初に見直すべきポイントを教えてください"></textarea>
+      </div>
+      <div class="btn-group" style="margin-top:12px;">
+        <button type="submit" class="btn-primary" id="btnDialogSummaryShow">保存して投影に表示</button>
+        <button type="button" class="btn-secondary" id="btnDialogSummaryHide">投影をスライドへ戻す</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <div class="timer-edge-alert" id="timerEdgeAlert" aria-hidden="true"></div>
 <div class="toast" id="toast"></div>
 
-<script src="js/project-loader.js?v=20261218a"></script>
-<script src="js/project-store.js?v=20261218a"></script>
-<script src="js/ai-deck-builder.js?v=20261218a"></script>
-<script src="js/image-deck-builder.js?v=20261218a"></script>
-<script src="js/pdf-deck-importer.js?v=20261218a"></script>
-<script src="js/audio-recorder.js?v=20261218a"></script>
-<script src="js/deck-exporter.js?v=20261218a"></script>
-<script src="js/presenter.js?v=20261218a"></script>
+<script src="js/project-loader.js?v=20261219a"></script>
+<script src="js/project-store.js?v=20261219a"></script>
+<script src="js/ai-deck-builder.js?v=20261219a"></script>
+<script src="js/image-deck-builder.js?v=20261219a"></script>
+<script src="js/pdf-deck-importer.js?v=20261219a"></script>
+<script src="js/audio-recorder.js?v=20261219a"></script>
+<script src="js/deck-exporter.js?v=20261219a"></script>
+<script src="js/presenter.js?v=20261219a"></script>
 </body>
 </html>

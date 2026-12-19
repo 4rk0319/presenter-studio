@@ -28,6 +28,8 @@
     seqMode: null,
     speedIdx: 0,
     autoSplit: true,
+    normalizeWav: true,
+    prerollEnabled: false,
     pendingMic: false,
     startTimerOnRecStart: false
   };
@@ -395,6 +397,75 @@
     ctxRef.showToast("SLIDE " + String(prevSlideId).padStart(2, "0") + " Step " + (prevBeatIdx + 1) + " 保存 → SLIDE " + String(newSlideId).padStart(2, "0") + " Step " + (newBeatIdx + 1) + " 録音中");
   }
 
+  function normalizeMonoPart(samples) {
+    if (!samples || samples.length === 0) return samples;
+    let sumSq = 0;
+    for (let i = 0; i < samples.length; i++) {
+      sumSq += samples[i] * samples[i];
+    }
+    const rms = Math.sqrt(sumSq / samples.length);
+    if (!Number.isFinite(rms) || rms < 0.004) return samples;
+
+    const TARGET_RMS = 0.16; // approx -16 dBFS
+    const gain = Math.min(4.0, Math.max(0.25, TARGET_RMS / rms));
+    const KNEE = 0.88;
+    const out = new Float32Array(samples.length);
+    for (let i = 0; i < samples.length; i++) {
+      let x = samples[i] * gain;
+      const ax = Math.abs(x);
+      if (ax > KNEE) {
+        const compressed = KNEE + 0.1 * Math.tanh((ax - KNEE) / 0.1);
+        x = x < 0 ? -compressed : compressed;
+      }
+      out[i] = Math.max(-0.98, Math.min(0.98, x));
+    }
+    return out;
+  }
+
+  function findPreviousRecordedTake(slideId, beatIdx) {
+    if (!ctxRef) return null;
+    const flat = [];
+    ctxRef.getSlides().forEach(sl => {
+      sl.beats.forEach((_, idx) => flat.push({ slideId: sl.id, beatIdx: idx }));
+    });
+    const curPos = flat.findIndex(p => p.slideId === slideId && p.beatIdx === beatIdx);
+    if (curPos <= 0) return null;
+    const prev = flat[curPos - 1];
+    return audioTakes.get(audioKey(prev.slideId, prev.beatIdx)) || null;
+  }
+
+  function playPrerollTail(take, maxSec = 2.0) {
+    return new Promise((resolve) => {
+      if (!take || !take.url) { resolve(); return; }
+      const pre = new Audio();
+      pre.src = take.url;
+      pre.preload = "auto";
+      let done = false;
+      let timerId = null;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (timerId) clearTimeout(timerId);
+        try { pre.pause(); pre.removeAttribute("src"); pre.load(); } catch (e) {}
+        setTimeout(resolve, 80); // brief tail margin so speaker echo stays out of recording
+      };
+      const startPlay = () => {
+        const dur = Number.isFinite(pre.duration) && pre.duration > 0 ? pre.duration : (take.durationSec || 0);
+        const startAt = dur > maxSec ? (dur - maxSec) : 0;
+        try { pre.currentTime = startAt; } catch (e) {}
+        pre.play().catch(finish);
+        timerId = setTimeout(finish, Math.round((maxSec + 0.6) * 1000));
+      };
+      pre.addEventListener("ended", finish, { once: true });
+      pre.addEventListener("error", finish, { once: true });
+      if (pre.readyState >= 1) startPlay();
+      else {
+        pre.addEventListener("loadedmetadata", startPlay, { once: true });
+        timerId = setTimeout(finish, 2800);
+      }
+    });
+  }
+
   async function startMicRecording(options = {}) {
     const syncTimer = Boolean(options && options.syncTimer);
     if (audioState.recording || audioState.pendingMic) return;
@@ -422,6 +493,17 @@
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       audioState.pendingMic = false;
       audioState.mediaStream = stream;
+
+      if (audioState.prerollEnabled) {
+        const prevTake = findPreviousRecordedTake(slideId, beatIdx);
+        if (prevTake && prevTake.url) {
+          const badge = document.getElementById("audioDurBadge");
+          if (badge) { badge.textContent = "直前2秒再生中…"; badge.className = "audio-dur-pill"; }
+          ctxRef.showToast("直前ステップの末尾2秒を再生してから録音を開始します");
+          await playPrerollTail(prevTake, 2.0);
+        }
+      }
+
       audioState.recording = true;
 
       try {
@@ -723,7 +805,8 @@
         try {
           const arr = await item.take.blob.arrayBuffer();
           const decoded = await ctx.decodeAudioData(arr.slice(0));
-          const mono = mixBufferToMono(decoded);
+          const monoRaw = mixBufferToMono(decoded);
+          const mono = audioState.normalizeWav ? normalizeMonoPart(monoRaw) : monoRaw;
           if (chunks.length > 0) {
             const gapSec = (prevSlideId !== null && prevSlideId !== item.slideId) ? 0.25 : 0.05;
             const gapSamples = Math.round(targetRate * gapSec);
@@ -753,7 +836,8 @@
       const fname = ctxRef.getExportPrefix() + "_full_" + makeTimestampTag() + ".wav";
       triggerBlobDownload(wavBlob, fname);
       const durLabel = fmtClockMMSS(totalSamples / targetRate);
-      ctxRef.showToast(fname + " を書き出しました（" + (ordered.length - skipped) + "パート・" + durLabel + (skipped ? "／読込不可" + skipped + "件スキップ" : "") + "）");
+      const normTxt = audioState.normalizeWav ? "・音量揃え済" : "";
+      ctxRef.showToast(fname + " を書き出しました（" + (ordered.length - skipped) + "パート・" + durLabel + normTxt + (skipped ? "／読込不可" + skipped + "件スキップ" : "") + "）");
     } catch (e) {
       ctxRef.showToast("WAV書き出し中にエラーが発生しました");
     } finally {
@@ -942,7 +1026,7 @@
                 mergedChunks.push(new Float32Array(gapSamples));
                 totalSamples += gapSamples;
               }
-              mergedChunks.push(mono);
+              mergedChunks.push(audioState.normalizeWav ? normalizeMonoPart(mono) : mono);
               totalSamples += mono.length;
               prevSlideId = item.slideId;
             } else {
@@ -1060,6 +1144,18 @@
     const btnDel = document.getElementById("btnAudioDelete");
     if (btnDel) btnDel.style.display = take && !audioState.recording ? "inline-flex" : "none";
 
+    const btnNorm = document.getElementById("btnAudioNormalizeToggle");
+    if (btnNorm) {
+      btnNorm.textContent = audioState.normalizeWav ? "音量揃え: ON" : "音量揃え: OFF";
+      btnNorm.classList.toggle("toggle-on", audioState.normalizeWav);
+    }
+
+    const btnPre = document.getElementById("btnAudioPrerollToggle");
+    if (btnPre) {
+      btnPre.textContent = audioState.prerollEnabled ? "プリロール2秒: ON" : "プリロール2秒: OFF";
+      btnPre.classList.toggle("toggle-on", audioState.prerollEnabled);
+    }
+
     const seekRow = document.getElementById("audioSeekRow");
     const seekFill = document.getElementById("audioSeekFill");
     const seekTime = document.getElementById("audioSeekTime");
@@ -1161,6 +1257,22 @@
     document.getElementById("btnAudioExportZip").addEventListener("click", () => exportFullProjectZip("btnAudioExportZip"));
     document.getElementById("btnRefExportZip").addEventListener("click", () => exportFullProjectZip("btnRefExportZip"));
     document.getElementById("btnAudioDelete").addEventListener("click", deleteCurrentPartAudio);
+    const btnNormToggle = document.getElementById("btnAudioNormalizeToggle");
+    if (btnNormToggle) {
+      btnNormToggle.addEventListener("click", () => {
+        audioState.normalizeWav = !audioState.normalizeWav;
+        updateAudioDockUI();
+        ctxRef.showToast(audioState.normalizeWav ? "通しWAVの音量揃え（ノーマライズ）をONにしました" : "通しWAVの音量揃えをOFFにしました");
+      });
+    }
+    const btnPreToggle = document.getElementById("btnAudioPrerollToggle");
+    if (btnPreToggle) {
+      btnPreToggle.addEventListener("click", () => {
+        audioState.prerollEnabled = !audioState.prerollEnabled;
+        updateAudioDockUI();
+        ctxRef.showToast(audioState.prerollEnabled ? "プリロール2秒録音（直前音声を聴いてから録音）をONにしました" : "プリロール2秒録音をOFFにしました");
+      });
+    }
     document.getElementById("audioSeekTrack").addEventListener("click", (e) => {
       const s = ctxRef.getCurrentSlide();
       if (!s) return;

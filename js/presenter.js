@@ -23,10 +23,15 @@
     editMode: false,
     dark: false,
     fontSize: 18,
+    timerPhase: "present",
+    dialogDurationSec: 600,
+    dialogTimerSec: 0,
     timerSec: 0,
     slideElapsed: 0,
     beatElapsed: 0,
     timerRunning: false,
+    dialogSummaryVisible: false,
+    dialogSummary: { theme: "", challenge: "", ask: "" },
     qaQuery: "",
     sourceLabel: ""
   };
@@ -153,7 +158,10 @@
         const p = JSON.parse(rawPrefs);
         if (typeof p.dark === "boolean") state.dark = p.dark;
         if (typeof p.fontSize === "number") state.fontSize = Math.min(28, Math.max(14, p.fontSize));
-        if (p.stageMode === "practice" || p.stageMode === "live") state.stageMode = p.stageMode;
+        if (p.stageMode === "practice" || p.stageMode === "live" || p.stageMode === "prompter") state.stageMode = p.stageMode;
+        if (typeof p.dialogDurationSec === "number" && p.dialogDurationSec >= 60 && p.dialogDurationSec <= 3600) {
+          state.dialogDurationSec = p.dialogDurationSec;
+        }
         if (p.deck && manifest && manifest.decks.some(d => d.id === p.deck)) state.deck = p.deck;
       }
     } catch (e) {}
@@ -165,8 +173,33 @@
         dark: state.dark,
         fontSize: state.fontSize,
         stageMode: state.stageMode,
+        dialogDurationSec: state.dialogDurationSec,
         deck: state.deck
       }));
+    } catch (e) {}
+  }
+
+  function loadDialogSummary() {
+    state.dialogSummary = { theme: "", challenge: "", ask: "" };
+    state.dialogSummaryVisible = false;
+    try {
+      const raw = localStorage.getItem(nsKey("dialog_summary"));
+      if (raw) {
+        const obj = JSON.parse(raw);
+        if (obj && typeof obj === "object") {
+          state.dialogSummary = {
+            theme: String(obj.theme || ""),
+            challenge: String(obj.challenge || ""),
+            ask: String(obj.ask || "")
+          };
+        }
+      }
+    } catch (e) {}
+  }
+
+  function saveDialogSummary() {
+    try {
+      localStorage.setItem(nsKey("dialog_summary"), JSON.stringify(state.dialogSummary));
     } catch (e) {}
   }
 
@@ -373,9 +406,11 @@
     setupObsChannel();
     loadSavedEdits();
     loadReflections();
+    loadDialogSummary();
     applyManifestToShell();
     applyStageMode();
     applyThemeAndFont();
+    renderDialogSummaryOverlays();
     mountDecks();
 
     if (window.PresenterAudio) {
@@ -462,11 +497,36 @@
     const deckHtml = deckHtmlMap[state.deck] || "";
     const wrapperHtml =
       "<!DOCTYPE html><html lang=\"ja\"><head><meta charset=\"utf-8\"><title>" + safeTitle + "</title>" +
-      "<style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;overflow:hidden;background:#111111;}</style></head>" +
+      "<style>" +
+      "html,body{margin:0;padding:0;width:100%;height:100%;border:0;overflow:hidden;background:#111111;font-family:\"Hiragino Kaku Gothic ProN\",\"Yu Gothic UI\",sans-serif;}" +
+      "iframe{width:100%;height:100%;border:0;display:block;}" +
+      "#obsDialogOverlay{position:fixed;inset:0;display:none;flex-direction:column;justify-content:space-between;padding:5.5vw 6vw 4.5vw;background:#162235;color:#FFFFFF;box-sizing:border-box;z-index:20;}" +
+      "#obsDialogOverlay.active{display:flex;}" +
+      ".ds-kicker{display:inline-block;align-self:flex-start;padding:0.45vw 1.3vw;border-radius:999px;background:#E8C547;color:#1F1F1F;font-size:clamp(12px,1.5vw,22px);font-weight:800;margin-bottom:1.4vw;}" +
+      ".ds-theme{font-size:clamp(18px,3.2vw,46px);font-weight:900;line-height:1.32;color:#FFFFFF;}" +
+      ".ds-grid{display:grid;grid-template-columns:1fr 1fr;gap:2.2vw;margin-top:2.6vw;}" +
+      ".ds-card{background:rgba(255,255,255,0.09);border:1px solid rgba(255,255,255,0.24);border-left:0.5vw solid #6496E0;border-radius:1vw;padding:1.8vw 2vw;}" +
+      ".ds-card.ask{border-left-color:#E8C547;}" +
+      ".ds-lbl{font-size:clamp(11px,1.4vw,20px);font-weight:800;color:#CBD5E1;margin-bottom:0.8vw;}" +
+      ".ds-body{font-size:clamp(14px,1.9vw,26px);font-weight:700;line-height:1.5;white-space:pre-wrap;}" +
+      ".ds-foot{font-size:clamp(10px,1.2vw,16px);color:rgba(255,255,255,0.65);text-align:right;font-weight:700;}" +
+      "</style></head>" +
       "<body><iframe id=\"obsSlideFrame\" sandbox=\"allow-scripts\" title=\"OBS出力スライド\"></iframe>" +
+      "<div id=\"obsDialogOverlay\"><div><span class=\"ds-kicker\">対話・質疑応答タイム</span><div class=\"ds-theme\" id=\"obsDsTheme\"></div>" +
+      "<div class=\"ds-grid\"><div class=\"ds-card\"><div class=\"ds-lbl\">今の課題・迷っていること</div><div class=\"ds-body\" id=\"obsDsChallenge\"></div></div>" +
+      "<div class=\"ds-card ask\"><div class=\"ds-lbl\">聞きたいこと・相談したいこと</div><div class=\"ds-body\" id=\"obsDsAsk\"></div></div></div></div>" +
+      "<div class=\"ds-foot\">お気軽にご質問・ご意見をお聞かせください</div></div>" +
       "<script>" +
       "const fr=document.getElementById('obsSlideFrame');" +
-      "window.addEventListener('message',function(e){if(fr&&fr.contentWindow&&e.data&&typeof e.data==='object'){fr.contentWindow.postMessage(e.data,'*');}});" +
+      "const ov=document.getElementById('obsDialogOverlay');" +
+      "window.addEventListener('message',function(e){" +
+      "const d=e.data;if(!d||typeof d!=='object')return;" +
+      "if(d.type==='dialog-overlay'){" +
+      "ov.classList.toggle('active',Boolean(d.visible));" +
+      "if(d.data){document.getElementById('obsDsTheme').textContent=d.data.theme||'';document.getElementById('obsDsChallenge').textContent=d.data.challenge||'';document.getElementById('obsDsAsk').textContent=d.data.ask||'';}" +
+      "return;}" +
+      "if(fr&&fr.contentWindow){fr.contentWindow.postMessage(d,'*');}" +
+      "});" +
       "window.addEventListener('dblclick',function(){try{if(!document.fullscreenElement){document.documentElement.requestFullscreen();}else{document.exitFullscreen();}}catch(e){}});" +
       "window.addEventListener('keydown',function(e){if(e.key==='f'||e.key==='F'){try{if(!document.fullscreenElement){document.documentElement.requestFullscreen();}else{document.exitFullscreen();}}catch(err){}}});" +
       "<\/script></body></html>";
@@ -476,8 +536,8 @@
       obsWin.document.close();
       const fr = obsWin.document.getElementById("obsSlideFrame");
       if (fr) fr.srcdoc = deckHtml;
-      setTimeout(() => syncFrames("sync"), 160);
-      setTimeout(() => syncFrames("sync"), 450);
+      setTimeout(() => { syncFrames("sync"); syncDialogOverlayToObs(); }, 160);
+      setTimeout(() => { syncFrames("sync"); syncDialogOverlayToObs(); }, 450);
     } catch (e) {}
     updateObsStatusUI();
   }
@@ -507,25 +567,103 @@
     }
   }
 
+  function renderDialogSummaryOverlays() {
+    const theme = state.dialogSummary.theme || (manifest ? manifest.title.replace(/｜発表者UI$/, "") : "本日のテーマ");
+    const challenge = state.dialogSummary.challenge || "（対話画面ボタンから編集できます）";
+    const ask = state.dialogSummary.ask || "（気になった点やアドバイスをお聞かせください）";
+    const html =
+      '<div>' +
+        '<span class="ds-kicker">対話・質疑応答タイム</span>' +
+        '<div class="ds-theme">' + escapeHtml(theme) + '</div>' +
+        '<div class="ds-grid">' +
+          '<div class="ds-card"><div class="ds-card-label">今の課題・迷っていること</div><div class="ds-card-body">' + escapeHtml(challenge) + '</div></div>' +
+          '<div class="ds-card ask"><div class="ds-card-label">聞きたいこと・相談したいこと</div><div class="ds-card-body">' + escapeHtml(ask) + '</div></div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="ds-foot">お気軽にご質問・ご意見をお聞かせください</div>';
+
+    ["studioDialogOverlay", "projectDialogOverlay"].forEach(id => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.innerHTML = html;
+      el.classList.toggle("active", state.dialogSummaryVisible);
+      el.setAttribute("aria-hidden", state.dialogSummaryVisible ? "false" : "true");
+    });
+
+    const toggleBtn = document.getElementById("btnDialogSummaryToggle");
+    if (toggleBtn) {
+      toggleBtn.classList.toggle("active", state.dialogSummaryVisible);
+      toggleBtn.textContent = state.dialogSummaryVisible ? "対話画面: ON" : "対話画面";
+    }
+    syncDialogOverlayToObs();
+  }
+
+  function syncDialogOverlayToObs() {
+    const payload = {
+      type: "dialog-overlay",
+      visible: state.dialogSummaryVisible,
+      data: {
+        theme: state.dialogSummary.theme || (manifest ? manifest.title.replace(/｜発表者UI$/, "") : ""),
+        challenge: state.dialogSummary.challenge || "",
+        ask: state.dialogSummary.ask || ""
+      }
+    };
+    if (obsWin && !obsWin.closed) {
+      try { obsWin.postMessage(payload, "*"); } catch (e) {}
+    }
+    try { if (obsChannel) obsChannel.postMessage(payload); } catch (e) {}
+  }
+
+  function updatePrompterBar() {
+    const s = slides[state.slideIdx];
+    if (!s) return;
+    const b = s.beats[state.beatIdx] || s.beats[0];
+    const badge = document.getElementById("prompterSlideBadge");
+    const txt = document.getElementById("prompterScriptText");
+    const hint = document.getElementById("prompterNextHint");
+    if (badge) badge.textContent = "SLIDE " + String(s.id).padStart(2, "0") + " / Step " + (state.beatIdx + 1) + (b && b.label ? "：" + b.label : "");
+    if (txt && b) txt.innerHTML = highlightQuotes(getBeatText(b));
+    if (hint) {
+      if (state.beatIdx < s.beats.length - 1) {
+        const nb = s.beats[state.beatIdx + 1];
+        hint.textContent = "次ステップ：" + (nb.label || "") + " 「" + getBeatText(nb).split("\n")[0].slice(0, 40) + "」";
+      } else if (slides[state.slideIdx + 1]) {
+        const ns = slides[state.slideIdx + 1];
+        hint.textContent = "次スライド：SLIDE " + String(ns.id).padStart(2, "0") + " " + ns.title;
+      } else {
+        hint.textContent = "最終ステップです（対話画面ボタン・対話タイマーへ切替可能）";
+      }
+    }
+  }
+
   function applyStageMode() {
     const isLive = state.stageMode === "live";
+    const isPrompter = state.stageMode === "prompter";
     document.body.classList.toggle("stage-live", isLive);
+    document.body.classList.toggle("stage-prompter", isPrompter);
     document.querySelectorAll("[data-stage-mode]").forEach(btn => {
       btn.classList.toggle("active", btn.dataset.stageMode === state.stageMode);
     });
-    if (isLive && state.editMode) {
+    if ((isLive || isPrompter) && state.editMode) {
       state.editMode = false;
       applyThemeAndFont();
       renderStudio();
     }
+    if (isPrompter) updatePrompterBar();
     syncTopbarHeight();
   }
 
   function setStageMode(mode) {
-    state.stageMode = mode === "live" ? "live" : "practice";
+    const valid = mode === "live" || mode === "prompter" ? mode : "practice";
+    state.stageMode = valid;
     savePrefs();
     applyStageMode();
-    showToast(state.stageMode === "live" ? "本番モード：台本とタイマーに集中します" : "練習モード：録音・メモを表示します");
+    const msgMap = {
+      practice: "練習モード：録音・メモを表示します",
+      live: "本番モード：台本とタイマーに集中します",
+      prompter: "目線モード：画面上部に現在ステップ台本を大きく表示します"
+    };
+    showToast(msgMap[valid]);
   }
 
   function applyThemeAndFont() {
@@ -626,14 +764,31 @@
     });
   }
 
+  function setTimerPhase(phase) {
+    const nextPhase = phase === "dialog" ? "dialog" : "present";
+    if (state.timerPhase === nextPhase) return;
+    if (state.timerRunning) {
+      clearInterval(timerHandle);
+      timerHandle = null;
+      state.timerRunning = false;
+    }
+    state.timerPhase = nextPhase;
+    updateTimerUI();
+    showToast(nextPhase === "dialog" ? "対話タイマーへ切替（カウントダウン・サイレント通知）" : "発表タイマーへ切替");
+  }
+
+  function setDialogDurationSec(sec) {
+    state.dialogDurationSec = Math.max(60, Math.min(3600, Math.round(sec)));
+    state.dialogTimerSec = 0;
+    savePrefs();
+    updateTimerUI();
+    showToast("対話タイマーを " + Math.round(state.dialogDurationSec / 60) + "分 に設定しました");
+  }
+
   function updateTimerUI() {
     if (!manifest) return;
     const s = slides[state.slideIdx];
     if (!s) return;
-    const TARGET = manifest.targetDurationSec;
-    const warnAt = TARGET - manifest.warnBeforeSec;
-    const slideDur = Math.max(1, s.endSec - s.startSec);
-    const beatDur = getBeatTargetSec(s, state.beatIdx);
 
     const disp = document.getElementById("timerDisplay");
     const rem = document.getElementById("timerRemain");
@@ -643,10 +798,75 @@
     const slideLbl = document.getElementById("slidePaceLabel");
     const beatHint = document.getElementById("beatPaceHint");
     const beatBar = document.getElementById("activeBeatBar");
+    const pTimerBadge = document.getElementById("prompterTimerBadge");
+    const pPaceTag = document.getElementById("prompterPaceTag");
+    const dialogDurRow = document.getElementById("dialogDurRow");
+
+    document.querySelectorAll("[data-timer-phase]").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.timerPhase === state.timerPhase);
+    });
+    if (dialogDurRow) {
+      dialogDurRow.style.display = state.timerPhase === "dialog" ? "flex" : "none";
+      dialogDurRow.querySelectorAll("[data-dialog-sec]").forEach(btn => {
+        btn.classList.toggle("active", Number(btn.dataset.dialogSec) === state.dialogDurationSec);
+      });
+    }
+
+    document.getElementById("btnTimerToggle").textContent = state.timerRunning ? "一時停止 (T)" : "開始 (T)";
+    disp.classList.remove("warn", "over");
+
+    if (state.timerPhase === "dialog") {
+      const remainFloat = state.dialogDurationSec - state.dialogTimerSec;
+      const remainInt = Math.ceil(remainFloat);
+      const isOver = state.dialogTimerSec >= state.dialogDurationSec;
+      const is1m = !isOver && remainInt <= 60 && (state.timerRunning || state.dialogTimerSec > 0);
+      const is2m = !isOver && !is1m && remainInt <= 120 && (state.timerRunning || state.dialogTimerSec > 0);
+
+      disp.textContent = isOver ? "+" + fmtSec(state.dialogTimerSec - state.dialogDurationSec) : fmtSec(Math.max(0, remainInt));
+      rem.textContent = isOver
+        ? "対話 時間超過（設定 " + fmtShort(state.dialogDurationSec) + "）"
+        : "対話 残り時間（設定 " + fmtShort(state.dialogDurationSec) + "・無音通知）";
+      if (isOver) disp.classList.add("over");
+      else if (is1m || is2m) disp.classList.add("warn");
+
+      if (playhead) {
+        playhead.style.left = Math.min(100, (state.dialogTimerSec / Math.max(1, state.dialogDurationSec)) * 100) + "%";
+      }
+
+      document.body.classList.toggle("timer-edge-over", isOver);
+      document.body.classList.toggle("timer-edge-dialog-1m", is1m);
+      document.body.classList.toggle("timer-edge-warn", is2m);
+
+      let pTagCls = "ok";
+      let pTagTxt = "対話中";
+      if (state.dialogTimerSec === 0 && !state.timerRunning) {
+        st.innerHTML = '<span class="pace-tag ok">対話待機</span><span>開始 (T) で残り2分・1分に枠が無音で光ります</span>';
+        pTagTxt = "対話待機";
+      } else if (isOver) {
+        st.innerHTML = '<span class="pace-tag over">! 対話終了</span><span>結びの一言へ進んでください</span>';
+        pTagCls = "over"; pTagTxt = "対話終了";
+      } else if (is1m) {
+        st.innerHTML = '<span class="pace-tag over">▲ 残り1分</span><span>まとめに入ってください（無音警告）</span>';
+        pTagCls = "over"; pTagTxt = "残り1分";
+      } else if (is2m) {
+        st.innerHTML = '<span class="pace-tag warn">! 残り2分</span><span>終盤です（無音警告）</span>';
+        pTagCls = "warn"; pTagTxt = "残り2分";
+      } else {
+        st.innerHTML = '<span class="pace-tag ok">● 対話進行中</span><span>残り ' + fmtSec(remainInt) + '</span>';
+      }
+      if (pTimerBadge) pTimerBadge.textContent = "対話 " + disp.textContent;
+      if (pPaceTag) { pPaceTag.className = "pace-tag " + pTagCls; pPaceTag.textContent = pTagTxt; }
+      return;
+    }
+
+    document.body.classList.remove("timer-edge-dialog-1m");
+    const TARGET = manifest.targetDurationSec;
+    const warnAt = TARGET - manifest.warnBeforeSec;
+    const slideDur = Math.max(1, s.endSec - s.startSec);
+    const beatDur = getBeatTargetSec(s, state.beatIdx);
 
     const secInt = Math.floor(state.timerSec);
     disp.textContent = fmtSec(secInt);
-    disp.classList.remove("warn", "over");
     const winTxt = "（目安 " + fmtShort(s.startSec) + "〜" + fmtShort(s.endSec) + "）";
 
     if (secInt >= TARGET) {
@@ -696,14 +916,12 @@
       }
     }
 
-    document.getElementById("btnTimerToggle").textContent = state.timerRunning ? "一時停止 (T)" : "開始 (T)";
-    if (window.PresenterAudio) {
-      // sync rec button UI is updated inside updateAudioDockUI or dedicated helper
-    }
+    if (pTimerBadge) pTimerBadge.textContent = disp.textContent + " / 残り " + fmtSec(Math.max(0, TARGET - secInt));
 
     if (state.timerSec === 0 && !state.timerRunning) {
       document.body.classList.remove("timer-edge-warn", "timer-edge-over");
       st.innerHTML = '<span class="pace-tag ok">待機中</span><span>Tキーまたは開始で全体・スライド・ステップ目安が連動</span>';
+      if (pPaceTag) { pPaceTag.className = "pace-tag ok"; pPaceTag.textContent = "待機中"; }
       return;
     }
 
@@ -714,16 +932,22 @@
 
     if (secInt > TARGET + 15) {
       st.innerHTML = '<span class="pace-tag over">! 目標超過 +' + fmtSec(secInt - TARGET) + '</span><span>結びへ進んでください</span>';
+      if (pPaceTag) { pPaceTag.className = "pace-tag over"; pPaceTag.textContent = "超過 +" + fmtSec(secInt - TARGET); }
     } else if (secInt >= TARGET) {
       st.innerHTML = '<span class="pace-tag over">! 目標時間到達 +' + fmtSec(secInt - TARGET) + '</span><span>まとめに入ってください</span>';
+      if (pPaceTag) { pPaceTag.className = "pace-tag over"; pPaceTag.textContent = "到達 +" + fmtSec(secInt - TARGET); }
     } else if (secInt > s.endSec + 10) {
       st.innerHTML = '<span class="pace-tag over">▲ +' + fmtSec(secInt - s.endSec) + ' 押し</span><span>全体予定より遅れ気味</span>';
+      if (pPaceTag) { pPaceTag.className = "pace-tag over"; pPaceTag.textContent = "+" + fmtSec(secInt - s.endSec) + " 押し"; }
     } else if (secInt < s.startSec - 10) {
       st.innerHTML = '<span class="pace-tag ahead">▼ -' + fmtSec(s.startSec - secInt) + ' 巻き</span><span>全体予定より早め</span>';
+      if (pPaceTag) { pPaceTag.className = "pace-tag ahead"; pPaceTag.textContent = "-" + fmtSec(s.startSec - secInt) + " 巻き"; }
     } else if (isWarnTotal) {
       st.innerHTML = '<span class="pace-tag warn">! 残り ' + fmtSec(TARGET - secInt) + '</span><span>終盤です・予定ペース内</span>';
+      if (pPaceTag) { pPaceTag.className = "pace-tag warn"; pPaceTag.textContent = "残り " + fmtSec(TARGET - secInt); }
     } else {
       st.innerHTML = '<span class="pace-tag ok">● 順調</span><span>目安ペース内（' + fmtShort(s.startSec) + '〜' + fmtShort(s.endSec) + '）</span>';
+      if (pPaceTag) { pPaceTag.className = "pace-tag ok"; pPaceTag.textContent = "順調"; }
     }
   }
 
@@ -740,9 +964,13 @@
         const now = performance.now();
         const dt = (now - lastTs) / 1000;
         lastTs = now;
-        state.timerSec += dt;
-        state.slideElapsed += dt;
-        state.beatElapsed += dt;
+        if (state.timerPhase === "dialog") {
+          state.dialogTimerSec += dt;
+        } else {
+          state.timerSec += dt;
+          state.slideElapsed += dt;
+          state.beatElapsed += dt;
+        }
         updateTimerUI();
       }, 100);
     }
@@ -754,9 +982,13 @@
     clearInterval(timerHandle);
     timerHandle = null;
     state.timerRunning = false;
-    state.timerSec = 0;
-    state.slideElapsed = 0;
-    state.beatElapsed = 0;
+    if (state.timerPhase === "dialog") {
+      state.dialogTimerSec = 0;
+    } else {
+      state.timerSec = 0;
+      state.slideElapsed = 0;
+      state.beatElapsed = 0;
+    }
     updateTimerUI();
     if (window.PresenterAudio) window.PresenterAudio.updateAudioDockUI();
   }
@@ -1044,6 +1276,7 @@
       window.PresenterAudio.updateAudioDockUI();
     }
     updateScriptPaceMeta(s);
+    updatePrompterBar();
     updateTimerUI();
     syncFrames("sync");
   }
@@ -1555,6 +1788,18 @@
       setObsClean(true);
       const applyIncoming = (d) => {
         if (!d || typeof d !== "object") return;
+        if (d.type === "dialog-overlay") {
+          state.dialogSummaryVisible = Boolean(d.visible);
+          if (d.data && typeof d.data === "object") {
+            state.dialogSummary = {
+              theme: String(d.data.theme || ""),
+              challenge: String(d.data.challenge || ""),
+              ask: String(d.data.ask || "")
+            };
+          }
+          renderDialogSummaryOverlays();
+          return;
+        }
         if (d.deck && manifest && manifest.decks.some(dk => dk.id === d.deck) && d.deck !== state.deck) {
           state.deck = d.deck;
           mountDecks();
@@ -1588,6 +1833,64 @@
     document.querySelectorAll("[data-stage-mode]").forEach(btn => {
       btn.addEventListener("click", () => setStageMode(btn.dataset.stageMode));
     });
+    document.querySelectorAll("[data-timer-phase]").forEach(btn => {
+      btn.addEventListener("click", () => setTimerPhase(btn.dataset.timerPhase));
+    });
+    document.querySelectorAll("[data-dialog-sec]").forEach(btn => {
+      btn.addEventListener("click", () => setDialogDurationSec(Number(btn.dataset.dialogSec)));
+    });
+
+    const btnPrompterPrev = document.getElementById("btnPrompterPrev");
+    const btnPrompterNext = document.getElementById("btnPrompterNext");
+    const btnPrompterExit = document.getElementById("btnPrompterExit");
+    if (btnPrompterPrev) btnPrompterPrev.addEventListener("click", stepPrev);
+    if (btnPrompterNext) btnPrompterNext.addEventListener("click", stepNext);
+    if (btnPrompterExit) btnPrompterExit.addEventListener("click", () => setStageMode("practice"));
+
+    const dialogModal = document.getElementById("dialogSummaryModal");
+    const openDialogSummaryModal = (triggerEl) => {
+      if (!dialogModal) return;
+      const tInp = document.getElementById("dsThemeInput");
+      const cInp = document.getElementById("dsChallengeInput");
+      const aInp = document.getElementById("dsAskInput");
+      if (tInp) tInp.value = state.dialogSummary.theme || (manifest ? manifest.title.replace(/｜発表者UI$/, "") : "");
+      if (cInp) cInp.value = state.dialogSummary.challenge || "";
+      if (aInp) aInp.value = state.dialogSummary.ask || "";
+      openModal(dialogModal, triggerEl);
+    };
+    const btnDsToggle = document.getElementById("btnDialogSummaryToggle");
+    if (btnDsToggle && dialogModal) {
+      btnDsToggle.addEventListener("click", (e) => {
+        if (state.dialogSummaryVisible) {
+          state.dialogSummaryVisible = false;
+          renderDialogSummaryOverlays();
+          showToast("対話画面を閉じ、スライド表示へ戻しました");
+        } else {
+          openDialogSummaryModal(e.currentTarget);
+        }
+      });
+      document.getElementById("btnDialogSummaryClose")?.addEventListener("click", closeActiveModal);
+      dialogModal.addEventListener("click", (e) => { if (e.target === dialogModal) closeActiveModal(); });
+      document.getElementById("btnDialogSummaryHide")?.addEventListener("click", () => {
+        state.dialogSummaryVisible = false;
+        renderDialogSummaryOverlays();
+        closeActiveModal();
+        showToast("スライド表示へ戻しました");
+      });
+      document.getElementById("dialogSummaryForm")?.addEventListener("submit", (e) => {
+        e.preventDefault();
+        state.dialogSummary = {
+          theme: (document.getElementById("dsThemeInput")?.value || "").trim(),
+          challenge: (document.getElementById("dsChallengeInput")?.value || "").trim(),
+          ask: (document.getElementById("dsAskInput")?.value || "").trim()
+        };
+        saveDialogSummary();
+        state.dialogSummaryVisible = true;
+        renderDialogSummaryOverlays();
+        closeActiveModal();
+        showToast("対話用サマリー画面を投影へ表示しました");
+      });
+    }
 
     const audioMoreBtn = document.getElementById("btnAudioMore");
     const audioMoreMenu = document.getElementById("audioMoreMenu");
@@ -2163,7 +2466,22 @@
       } else if (e.key === "l" || e.key === "L") {
         if (state.tab === "studio") {
           e.preventDefault();
-          setStageMode(state.stageMode === "live" ? "practice" : "live");
+          const order = ["practice", "live", "prompter"];
+          const nextIdx = (order.indexOf(state.stageMode) + 1) % order.length;
+          setStageMode(order[nextIdx]);
+        }
+      } else if (e.key === "g" || e.key === "G") {
+        e.preventDefault();
+        if (state.dialogSummaryVisible) {
+          state.dialogSummaryVisible = false;
+          renderDialogSummaryOverlays();
+          showToast("スライド表示へ戻しました");
+        } else if (state.dialogSummary.theme || state.dialogSummary.challenge || state.dialogSummary.ask) {
+          state.dialogSummaryVisible = true;
+          renderDialogSummaryOverlays();
+          showToast("対話用サマリー画面を表示しました");
+        } else {
+          document.getElementById("btnDialogSummaryToggle")?.click();
         }
       } else if (e.key === "?" || (e.key === "/" && e.shiftKey)) {
         e.preventDefault();

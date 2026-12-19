@@ -1821,4 +1821,198 @@
   }
   .pdf-progress-note.visible { display: block; }
 
+  /* Camera-Gaze Teleprompter Mode */
+  .prompter-bar {
+    display: none;
+    max-width: 1520px;
+    margin: 10px auto 0;
+    padding: 12px 18px 14px;
+    background: var(--surface);
+    border: 2px solid var(--blue);
+    border-radius: 12px;
+    box-shadow: var(--shadow);
+  }
+  body.stage-prompter .prompter-bar {
+    display: block;
+  }
+  body.stage-prompter #audioDock,
+  body.stage-prompter #reflectDock,
+  body.stage-prompter #btnEdit,
+  body.stage-prompter #btnTimerRecSync {
+    display: none !important;
+  }
+  body.stage-prompter .studio-layout {
+    height: auto;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 0.85fr);
+  }
+  body.stage-prompter .script-panel {
+    max-height: 360px;
+  }
+  @media (max-width: 1040px) {
+    body.stage-prompter .studio-layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .prompter-bar {
+      margin: 8px 10px 0;
+    }
+  }
+  .prompter-top-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .prompter-script-text {
+    max-width: 1040px;
+    margin: 0 auto;
+    text-align: center;
+    font-size: clamp(22px, 2.5vw, 32px);
+    font-weight: 800;
+    line-height: 1.55;
+    color: var(--ink);
+    white-space: pre-wrap;
+    letter-spacing: 0.01em;
+  }
+  .prompter-script-text strong {
+    color: var(--blue);
+  }
+  .prompter-next-hint {
+    max-width: 1040px;
+    margin: 10px auto 0;
+    padding-top: 8px;
+    border-top: 1px dashed var(--border);
+    text-align: center;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Two-Phase Timer (Present / Dialog) & 1-min Silent Alert */
+  .timer-phase-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+  }
+  .timer-phase-switch .seg-btn {
+    padding: 3px 9px;
+    font-size: 11.5px;
+  }
+  .dialog-dur-presets {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .preset-chip.active {
+    background: var(--blue-soft);
+    border-color: var(--blue);
+    color: var(--blue);
+  }
+  body.timer-edge-dialog-1m .timer-edge-alert {
+    opacity: 1;
+    box-shadow: inset 0 0 0 5px #B45309, inset 0 0 26px rgba(180, 83, 9, 0.38);
+    animation: edgePulse 2s ease-in-out infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    body.timer-edge-dialog-1m .timer-edge-alert { animation: none !important; }
+  }
+
+  /* Audio Menu Separator & Toggle State */
+  .audio-menu-sep {
+    border: 0;
+    border-top: 1px solid var(--border);
+    margin: 3px 2px;
+  }
+  .audio-more-menu .aud-btn.toggle-on {
+    color: var(--blue);
+    background: var(--blue-soft);
+  }
+
+  /* Dialog Summary 16:9 Projection Overlay (container-query scaled) */
+  .slide-frame-wrap,
+  .project-stage {
+    container-type: inline-size;
+  }
+  .dialog-summary-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 25;
+    display: none;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 5.5cqw 6cqw 4.5cqw;
+    background: #162235;
+    color: #FFFFFF;
+    overflow: hidden;
+  }
+  .dialog-summary-overlay.active {
+    display: flex;
+  }
+  .ds-kicker {
+    display: inline-block;
+    align-self: flex-start;
+    padding: 0.45cqw 1.3cqw;
+    border-radius: 999px;
+    background: #E8C547;
+    color: #1F1F1F;
+    font-size: clamp(10px, 1.45cqw, 20px);
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    margin-bottom: 1.4cqw;
+  }
+  .ds-theme {
+    font-size: clamp(14px, 3.1cqw, 44px);
+    font-weight: 900;
+    line-height: 1.32;
+    color: #FFFFFF;
+    word-break: break-word;
+  }
+  .ds-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2.2cqw;
+    margin-top: 2.6cqw;
+  }
+  .ds-card {
+    background: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    border-left: 0.5cqw solid #6496E0;
+    border-radius: 1cqw;
+    padding: 1.8cqw 2cqw;
+    min-width: 0;
+  }
+  .ds-card.ask {
+    border-left-color: #E8C547;
+  }
+  .ds-card-label {
+    font-size: clamp(9px, 1.35cqw, 19px);
+    font-weight: 800;
+    color: #CBD5E1;
+    margin-bottom: 0.8cqw;
+  }
+  .ds-card-body {
+    font-size: clamp(11px, 1.8cqw, 25px);
+    font-weight: 700;
+    line-height: 1.5;
+    color: #FFFFFF;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .ds-foot {
+    margin-top: 1.8cqw;
+    font-size: clamp(8px, 1.2cqw, 16px);
+    color: rgba(255, 255, 255, 0.65);
+    text-align: right;
+    font-weight: 700;
+  }
+
+
 
